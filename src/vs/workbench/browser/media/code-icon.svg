@@ -1,1 +1,11 @@
-<svg id="Layer_1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><style>.st0{fill:#f6f6f6;fill-opacity:0}.st1{fill:#fff}.st2{fill:#167abf}</style><path class="st0" d="M1024 1024H0V0h1024v1024z"/><path class="st1" d="M1024 85.333v853.333H0V85.333h1024z"/><path class="st2" d="M0 85.333h298.667v853.333H0V85.333zm1024 0v853.333H384V85.333h640zm-554.667 160h341.333v-64H469.333v64zm341.334 533.334H469.333v64h341.333l.001-64zm128-149.334H597.333v64h341.333l.001-64zm0-149.333H597.333v64h341.333l.001-64zm0-149.333H597.333v64h341.333l.001-64z"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" fill="none">
+  <rect width="1024" height="1024" rx="224" fill="#0B0E14"/>
+  <rect x="28" y="28" width="968" height="968" rx="196" stroke="#1E2636" stroke-width="24"/>
+  <path d="M512 136L838 324V700L512 888L186 700V324L512 136Z" stroke="#0284C7" stroke-width="48" stroke-linejoin="round"/>
+  <path d="M512 248L740 380V644L512 776L284 644V380L512 248Z" fill="#0F131C" stroke="#38BDF8" stroke-opacity="0.35" stroke-width="18" stroke-linejoin="round"/>
+  <path d="M362 632V392L662 632V392" stroke="#E6EDF3" stroke-width="64" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="362" cy="392" r="46" fill="#38BDF8"/>
+  <circle cx="362" cy="632" r="46" fill="#0284C7"/>
+  <circle cx="662" cy="392" r="46" fill="#0284C7"/>
+  <circle cx="662" cy="632" r="46" fill="#38BDF8"/>
+</svg>

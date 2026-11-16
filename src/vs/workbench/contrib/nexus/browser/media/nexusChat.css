@@ -1,0 +1,427 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+.nexus-chat-widget {
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+	min-height: 0;
+	background-color: var(--vscode-sideBar-background);
+	color: var(--vscode-sideBar-foreground);
+	font-size: var(--vscode-fontSize-body1);
+	font-weight: var(--vscode-fontWeight-regular);
+}
+
+.nexus-chat-header {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vscode-spacing-size60);
+	padding: var(--vscode-spacing-size100) var(--vscode-spacing-size120);
+	border-bottom: var(--vscode-strokeThickness) solid var(--vscode-sideBar-border);
+	background-color: var(--vscode-sideBar-background);
+}
+
+.nexus-header-top {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--vscode-spacing-size80);
+}
+
+.nexus-header-identity {
+	display: flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size60);
+	min-width: 0;
+}
+
+.nexus-header-identity .codicon {
+	font-size: var(--vscode-codiconFontSize);
+	color: var(--vscode-editorInfo-foreground);
+	flex-shrink: 0;
+}
+
+.nexus-header-title {
+	margin: var(--vscode-spacing-sizeNone);
+	font-size: var(--vscode-fontSize-heading3);
+	font-weight: var(--vscode-fontWeight-semiBold);
+	color: var(--vscode-foreground);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.nexus-status-pill {
+	display: inline-flex;
+	align-items: center;
+	padding: var(--vscode-spacing-size20) var(--vscode-spacing-size80);
+	border-radius: var(--vscode-cornerRadius-circle);
+	background-color: var(--vscode-badge-background);
+	color: var(--vscode-badge-foreground);
+	font-size: var(--vscode-fontSize-label3);
+	font-weight: var(--vscode-fontWeight-semiBold);
+	white-space: nowrap;
+}
+
+.nexus-provider-row {
+	display: flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size80);
+}
+
+.nexus-provider-label {
+	font-size: var(--vscode-fontSize-label2);
+	font-weight: var(--vscode-fontWeight-semiBold);
+	color: var(--vscode-descriptionForeground);
+	white-space: nowrap;
+}
+
+.nexus-provider-select {
+	flex: 1;
+	min-width: 0;
+	padding: var(--vscode-spacing-size40) var(--vscode-spacing-size80);
+	border-radius: var(--vscode-cornerRadius-small);
+	border: var(--vscode-strokeThickness) solid var(--vscode-dropdown-border);
+	background-color: var(--vscode-dropdown-background);
+	color: var(--vscode-dropdown-foreground);
+	font-size: var(--vscode-fontSize-label1);
+	font-weight: var(--vscode-fontWeight-regular);
+}
+
+.nexus-provider-select:focus-visible {
+	outline: var(--vscode-strokeThickness) solid var(--vscode-focusBorder);
+	outline-offset: var(--vscode-spacing-sizeNone);
+}
+
+.nexus-routing-note {
+	font-size: var(--vscode-fontSize-label3);
+	color: var(--vscode-descriptionForeground);
+	line-height: 1.4;
+}
+
+.nexus-chat-stream {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	padding: var(--vscode-spacing-size120);
+	display: flex;
+	flex-direction: column;
+	gap: var(--vscode-spacing-size100);
+}
+
+.nexus-empty-state {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vscode-spacing-size80);
+	padding: var(--vscode-spacing-size160);
+	border-radius: var(--vscode-cornerRadius-large);
+	border: var(--vscode-strokeThickness) solid var(--vscode-editorWidget-border);
+	background-color: var(--vscode-editorWidget-background);
+}
+
+.nexus-empty-title {
+	margin: var(--vscode-spacing-sizeNone);
+	font-size: var(--vscode-fontSize-body1);
+	font-weight: var(--vscode-fontWeight-semiBold);
+	color: var(--vscode-foreground);
+}
+
+.nexus-empty-description {
+	margin: var(--vscode-spacing-sizeNone);
+	font-size: var(--vscode-fontSize-body2);
+	color: var(--vscode-descriptionForeground);
+	line-height: 1.45;
+}
+
+.nexus-empty-facts {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vscode-spacing-size40);
+	padding: var(--vscode-spacing-size80) var(--vscode-spacing-size100);
+	border-radius: var(--vscode-cornerRadius-medium);
+	background-color: var(--vscode-textCodeBlock-background);
+	border: var(--vscode-strokeThickness) solid var(--vscode-widget-border);
+}
+
+.nexus-empty-fact {
+	display: flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size60);
+	font-size: var(--vscode-fontSize-label2);
+	color: var(--vscode-foreground);
+}
+
+.nexus-empty-fact .codicon {
+	font-size: var(--vscode-codiconFontSize-compact);
+	color: var(--vscode-editorInfo-foreground);
+	flex-shrink: 0;
+}
+
+.nexus-turn {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vscode-spacing-size60);
+	padding: var(--vscode-spacing-size100) var(--vscode-spacing-size120);
+	border-radius: var(--vscode-cornerRadius-medium);
+	border: var(--vscode-strokeThickness) solid var(--vscode-widget-border);
+}
+
+.nexus-turn-user {
+	background-color: var(--vscode-textCodeBlock-background);
+	border-color: var(--vscode-widget-border);
+}
+
+.nexus-turn-diagnostic {
+	background-color: var(--vscode-editorWidget-background);
+	border-color: var(--vscode-editorWidget-border);
+}
+
+.nexus-turn-meta {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--vscode-spacing-size80);
+	font-size: var(--vscode-fontSize-label2);
+	font-weight: var(--vscode-fontWeight-semiBold);
+	color: var(--vscode-descriptionForeground);
+}
+
+.nexus-diagnostic-badge {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size40);
+	font-size: var(--vscode-fontSize-label2);
+	font-weight: var(--vscode-fontWeight-semiBold);
+	color: var(--vscode-editorWarning-foreground);
+}
+
+.nexus-turn-diagnostic[data-status="failed"] .nexus-diagnostic-badge {
+	color: var(--vscode-errorForeground);
+}
+
+.nexus-diagnostic-badge .codicon {
+	font-size: var(--vscode-codiconFontSize-compact);
+}
+
+.nexus-turn-content {
+	margin: var(--vscode-spacing-sizeNone);
+	font-size: var(--vscode-fontSize-body2);
+	color: var(--vscode-foreground);
+	line-height: 1.5;
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+
+.nexus-trace-widget {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vscode-spacing-size60);
+	padding-top: var(--vscode-spacing-size40);
+	border-top: var(--vscode-strokeThickness) solid var(--vscode-widget-border);
+}
+
+.nexus-trace-toggle {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size60);
+	padding: var(--vscode-spacing-size40) var(--vscode-spacing-size60);
+	border-radius: var(--vscode-cornerRadius-small);
+	border: none;
+	background: transparent;
+	color: var(--vscode-descriptionForeground);
+	font-size: var(--vscode-fontSize-label2);
+	font-weight: var(--vscode-fontWeight-semiBold);
+	cursor: pointer;
+	text-align: left;
+}
+
+.nexus-trace-toggle:hover {
+	background-color: var(--vscode-toolbar-hoverBackground);
+	color: var(--vscode-foreground);
+}
+
+.nexus-trace-toggle:focus-visible {
+	outline: var(--vscode-strokeThickness) solid var(--vscode-focusBorder);
+}
+
+.nexus-trace-toggle .codicon {
+	font-size: var(--vscode-codiconFontSize-compact);
+}
+
+.nexus-trace-list {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vscode-spacing-size60);
+}
+
+.nexus-trace-list[hidden] {
+	display: none;
+}
+
+.nexus-trace-step {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--vscode-spacing-size60);
+	padding: var(--vscode-spacing-size60) var(--vscode-spacing-size80);
+	border-radius: var(--vscode-cornerRadius-small);
+	background-color: var(--vscode-textCodeBlock-background);
+	border: var(--vscode-strokeThickness) solid var(--vscode-widget-border);
+}
+
+.nexus-trace-step-icon {
+	font-size: var(--vscode-codiconFontSize-compact);
+	margin-top: var(--vscode-spacing-size20);
+	color: var(--vscode-descriptionForeground);
+	flex-shrink: 0;
+}
+
+.nexus-trace-step[data-status="completed"] .nexus-trace-step-icon {
+	color: var(--vscode-editorInfo-foreground);
+}
+
+.nexus-trace-step[data-status="blocked"] .nexus-trace-step-icon {
+	color: var(--vscode-editorWarning-foreground);
+}
+
+.nexus-trace-step[data-status="failed"] .nexus-trace-step-icon {
+	color: var(--vscode-errorForeground);
+}
+
+.nexus-trace-step-body {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	gap: var(--vscode-spacing-size20);
+}
+
+.nexus-trace-step-top {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--vscode-spacing-size80);
+}
+
+.nexus-trace-step-label {
+	font-size: var(--vscode-fontSize-label2);
+	font-weight: var(--vscode-fontWeight-semiBold);
+	color: var(--vscode-foreground);
+}
+
+.nexus-trace-step-status {
+	font-size: var(--vscode-fontSize-label3);
+	font-weight: var(--vscode-fontWeight-semiBold);
+	color: var(--vscode-descriptionForeground);
+}
+
+.nexus-trace-step-detail {
+	font-size: var(--vscode-fontSize-label3);
+	color: var(--vscode-descriptionForeground);
+	line-height: 1.4;
+}
+
+.nexus-chat-composer {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vscode-spacing-size80);
+	padding: var(--vscode-spacing-size100) var(--vscode-spacing-size120) var(--vscode-spacing-size120);
+	border-top: var(--vscode-strokeThickness) solid var(--vscode-sideBar-border);
+	background-color: var(--vscode-sideBar-background);
+}
+
+.nexus-composer-input {
+	width: 100%;
+	box-sizing: border-box;
+	resize: vertical;
+	min-height: 64px;
+	padding: var(--vscode-spacing-size80);
+	border-radius: var(--vscode-cornerRadius-medium);
+	border: var(--vscode-strokeThickness) solid var(--vscode-input-border);
+	background-color: var(--vscode-input-background);
+	color: var(--vscode-input-foreground);
+	font-size: var(--vscode-fontSize-body2);
+	font-family: inherit;
+	line-height: 1.45;
+}
+
+.nexus-composer-input::placeholder {
+	color: var(--vscode-input-placeholderForeground);
+}
+
+.nexus-composer-input:focus-visible {
+	outline: var(--vscode-strokeThickness) solid var(--vscode-focusBorder);
+}
+
+.nexus-composer-footer {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--vscode-spacing-size80);
+}
+
+.nexus-composer-hint {
+	font-size: var(--vscode-fontSize-label3);
+	color: var(--vscode-descriptionForeground);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.nexus-composer-actions {
+	display: flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size60);
+	flex-shrink: 0;
+}
+
+.nexus-clear-button,
+.nexus-send-button {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size40);
+	padding: var(--vscode-spacing-size40) var(--vscode-spacing-size100);
+	border-radius: var(--vscode-cornerRadius-small);
+	border: var(--vscode-strokeThickness) solid transparent;
+	font-size: var(--vscode-fontSize-label1);
+	font-weight: var(--vscode-fontWeight-semiBold);
+	cursor: pointer;
+}
+
+.nexus-clear-button {
+	background-color: var(--vscode-button-secondaryBackground);
+	color: var(--vscode-button-secondaryForeground);
+}
+
+.nexus-clear-button:hover {
+	background-color: var(--vscode-button-secondaryHoverBackground);
+}
+
+.nexus-clear-button[hidden] {
+	display: none;
+}
+
+.nexus-send-button {
+	background-color: var(--vscode-button-background);
+	color: var(--vscode-button-foreground);
+}
+
+.nexus-send-button:hover:not(:disabled) {
+	background-color: var(--vscode-button-hoverBackground);
+}
+
+.nexus-send-button:disabled {
+	opacity: 0.6;
+	cursor: default;
+}
+
+.nexus-clear-button:focus-visible,
+.nexus-send-button:focus-visible {
+	outline: var(--vscode-strokeThickness) solid var(--vscode-focusBorder);
+}
+
+.nexus-clear-button .codicon,
+.nexus-send-button .codicon {
+	font-size: var(--vscode-codiconFontSize-compact);
+}

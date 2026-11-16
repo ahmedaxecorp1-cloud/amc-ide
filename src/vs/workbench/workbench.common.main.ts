@@ -235,6 +235,7 @@ import './contrib/chat/browser/agentSessions/agentHost/agentHost.contribution.js
 import './contrib/chat/browser/remoteAgentHost/remoteAgentHost.contribution.js';
 import './contrib/chat/browser/chat.view.contribution.js';
 import './contrib/inlineChat/browser/inlineChat.contribution.js';
+import './contrib/nexus/browser/nexus.contribution.js';
 
 // Copilot Voice
 import './contrib/agentsVoice/browser/agentsVoice.contribution.js';

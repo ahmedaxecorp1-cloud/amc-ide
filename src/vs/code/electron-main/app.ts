@@ -74,6 +74,8 @@ import { IMeteredConnectionService } from '../../platform/meteredConnection/comm
 import { METERED_CONNECTION_CHANNEL } from '../../platform/meteredConnection/common/meteredConnectionIpc.js';
 import { MeteredConnectionChannel } from '../../platform/meteredConnection/electron-main/meteredConnectionChannel.js';
 import { MeteredConnectionMainService } from '../../platform/meteredConnection/electron-main/meteredConnectionMainService.js';
+import { NEXUS_IPC_CHANNEL, NexusMainChannel } from '../../platform/nexus/common/nexusIpc.js';
+import { INexusMainService, NexusMainService } from '../../platform/nexus/electron-main/nexusMainService.js';
 import { IProductService } from '../../platform/product/common/productService.js';
 import { getRemoteAuthority } from '../../platform/remote/common/remoteHosts.js';
 import { SharedProcess } from '../../platform/sharedProcess/electron-main/sharedProcess.js';
@@ -1370,6 +1372,9 @@ export class CodeApplication extends Disposable {
 		// Proxy Auth
 		services.set(IProxyAuthService, new SyncDescriptor(ProxyAuthService));
 
+		// NEXUS Main Service
+		services.set(INexusMainService, new SyncDescriptor(NexusMainService));
+
 		// MCP
 		services.set(INativeMcpDiscoveryHelperService, new SyncDescriptor(NativeMcpDiscoveryHelperService, [
 			process.env,
@@ -1546,6 +1551,10 @@ export class CodeApplication extends Disposable {
 		// Utility Process Worker
 		const utilityProcessWorkerChannel = ProxyChannel.fromService(accessor.get(IUtilityProcessWorkerMainService), disposables);
 		mainProcessElectronServer.registerChannel(ipcUtilityProcessWorkerChannelName, utilityProcessWorkerChannel);
+
+		// NEXUS IPC Bridge
+		const nexusChannel = new NexusMainChannel(accessor.get(INexusMainService));
+		mainProcessElectronServer.registerChannel(NEXUS_IPC_CHANNEL, nexusChannel);
 	}
 
 	private async openFirstWindow(accessor: ServicesAccessor, initialProtocolUrls: IInitialProtocolUrls | undefined): Promise<ICodeWindow[]> {
