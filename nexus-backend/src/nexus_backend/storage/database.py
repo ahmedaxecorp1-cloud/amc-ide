@@ -19,7 +19,17 @@ from ..model_gateway.schemas import (
 	UsageMetrics,
 )
 from ..security.redactor import default_redactor
-from .models import Base, ChatSessionRow, ChatTurnRow, DiscoveredModelRow, ProviderStateRow, UsageRecordRow
+from .models import (
+	AuditEventRow,
+	Base,
+	ChatSessionRow,
+	ChatTurnRow,
+	DiscoveredModelRow,
+	OrchestrationRunRow,
+	OrchestrationTaskRow,
+	ProviderStateRow,
+	UsageRecordRow,
+)
 
 
 def _configure_sqlite_connection(dbapi_connection: Any, _connection_record: Any) -> None:
@@ -343,7 +353,204 @@ class DatabaseManager:
 
 	async def clear_session(self, session_id: str) -> None:
 		async with self.session_factory() as session:
+			run_ids_result = await session.execute(
+				select(OrchestrationRunRow.run_id).where(OrchestrationRunRow.session_id == session_id)
+			)
+			run_ids = [r[0] for r in run_ids_result.all()]
+			if run_ids:
+				await session.execute(
+					delete(OrchestrationTaskRow).where(OrchestrationTaskRow.run_id.in_(run_ids))
+				)
+			await session.execute(delete(OrchestrationRunRow).where(OrchestrationRunRow.session_id == session_id))
+			await session.execute(delete(AuditEventRow).where(AuditEventRow.session_id == session_id))
 			await session.execute(delete(UsageRecordRow).where(UsageRecordRow.session_id == session_id))
 			await session.execute(delete(ChatTurnRow).where(ChatTurnRow.session_id == session_id))
 			await session.execute(delete(ChatSessionRow).where(ChatSessionRow.session_id == session_id))
 			await session.commit()
+
+	async def save_orchestration_run(
+		self,
+		*,
+		run_id: str,
+		session_id: str,
+		provider_id: str,
+		user_prompt: str,
+		intent: str,
+		complexity_tier: str,
+		status: str,
+		plan_dict: dict[str, Any],
+		budget_dict: dict[str, Any],
+		report_dict: dict[str, Any] | None = None,
+	) -> None:
+		now_ms = int(time.time() * 1000)
+		safe_prompt = default_redactor.redact(user_prompt)
+		safe_plan = default_redactor.redact(json.dumps(plan_dict))
+		safe_budget = json.dumps(budget_dict)
+		safe_report = default_redactor.redact(json.dumps(report_dict)) if report_dict is not None else None
+		async with self.session_factory() as session:
+			row = await session.get(OrchestrationRunRow, run_id)
+			if row is None:
+				row = OrchestrationRunRow(
+					run_id=run_id,
+					session_id=session_id,
+					provider_id=provider_id,
+					user_prompt=safe_prompt,
+					intent=intent,
+					complexity_tier=complexity_tier,
+					status=status,
+					plan_json=safe_plan,
+					budget_json=safe_budget,
+					report_json=safe_report,
+					created_at=now_ms,
+					updated_at=now_ms,
+				)
+				session.add(row)
+			else:
+				row.status = status
+				row.plan_json = safe_plan
+				row.budget_json = safe_budget
+				if safe_report is not None:
+					row.report_json = safe_report
+				row.updated_at = now_ms
+			await session.commit()
+
+	async def upsert_orchestration_task(
+		self,
+		*,
+		run_id: str,
+		task_id: str,
+		title: str,
+		specialist_role: str,
+		status: str,
+		dependencies: list[str],
+		selected_model_id: str | None = None,
+		routing_reason: str | None = None,
+		result_summary: str | None = None,
+		error_message: str | None = None,
+		retry_count: int = 0,
+		started_at: int | None = None,
+		completed_at: int | None = None,
+	) -> None:
+		safe_summary = default_redactor.redact(result_summary) if result_summary else None
+		safe_error = default_redactor.redact(error_message) if error_message else None
+		async with self.session_factory() as session:
+			existing = (
+				await session.execute(
+					select(OrchestrationTaskRow).where(
+						OrchestrationTaskRow.run_id == run_id,
+						OrchestrationTaskRow.task_id == task_id,
+					)
+				)
+			).scalar_one_or_none()
+			if existing is None:
+				existing = OrchestrationTaskRow(
+					run_id=run_id,
+					task_id=task_id,
+					title=title,
+					specialist_role=specialist_role,
+					status=status,
+					dependencies_json=json.dumps(dependencies),
+				)
+				session.add(existing)
+			existing.title = title
+			existing.specialist_role = specialist_role
+			existing.status = status
+			existing.dependencies_json = json.dumps(dependencies)
+			if selected_model_id is not None:
+				existing.selected_model_id = selected_model_id
+			if routing_reason is not None:
+				existing.routing_reason = routing_reason
+			if safe_summary is not None:
+				existing.result_summary = safe_summary
+			existing.error_message = safe_error
+			existing.retry_count = retry_count
+			if started_at is not None:
+				existing.started_at = started_at
+			if completed_at is not None:
+				existing.completed_at = completed_at
+			await session.commit()
+
+	async def get_orchestration_run(self, run_id: str) -> dict[str, Any] | None:
+		async with self.session_factory() as session:
+			run_row = await session.get(OrchestrationRunRow, run_id)
+			if run_row is None:
+				return None
+			task_rows = (
+				await session.execute(
+					select(OrchestrationTaskRow)
+					.where(OrchestrationTaskRow.run_id == run_id)
+					.order_by(OrchestrationTaskRow.id)
+				)
+			).scalars().all()
+			return {
+				"run_id": run_row.run_id,
+				"session_id": run_row.session_id,
+				"provider_id": run_row.provider_id,
+				"user_prompt": run_row.user_prompt,
+				"intent": run_row.intent,
+				"complexity_tier": run_row.complexity_tier,
+				"status": run_row.status,
+				"plan": json.loads(run_row.plan_json),
+				"budget": json.loads(run_row.budget_json),
+				"report": json.loads(run_row.report_json) if run_row.report_json else None,
+				"created_at": run_row.created_at,
+				"updated_at": run_row.updated_at,
+				"tasks": [
+					{
+						"task_id": t.task_id,
+						"title": t.title,
+						"specialist_role": t.specialist_role,
+						"status": t.status,
+						"dependencies": json.loads(t.dependencies_json),
+						"selected_model_id": t.selected_model_id,
+						"routing_reason": t.routing_reason,
+						"result_summary": t.result_summary,
+						"error_message": t.error_message,
+						"retry_count": t.retry_count,
+						"started_at": t.started_at,
+						"completed_at": t.completed_at,
+					}
+					for t in task_rows
+				],
+			}
+
+	async def record_audit_event(
+		self,
+		*,
+		session_id: str,
+		event_type: str,
+		detail: str,
+		severity: str = "info",
+		run_id: str | None = None,
+	) -> None:
+		safe_detail = default_redactor.redact(detail)
+		async with self.session_factory() as session:
+			session.add(
+				AuditEventRow(
+					session_id=session_id,
+					run_id=run_id,
+					event_type=event_type,
+					severity=severity,
+					detail=safe_detail,
+				)
+			)
+			await session.commit()
+
+	async def get_audit_events(self, session_id: str | None = None) -> list[dict[str, Any]]:
+		async with self.session_factory() as session:
+			stmt = select(AuditEventRow).order_by(AuditEventRow.id)
+			if session_id:
+				stmt = stmt.where(AuditEventRow.session_id == session_id)
+			rows = (await session.execute(stmt)).scalars().all()
+			return [
+				{
+					"id": r.id,
+					"session_id": r.session_id,
+					"run_id": r.run_id,
+					"event_type": r.event_type,
+					"severity": r.severity,
+					"detail": r.detail,
+					"created_at": r.created_at,
+				}
+				for r in rows
+			]

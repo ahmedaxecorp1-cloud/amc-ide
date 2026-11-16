@@ -15,11 +15,13 @@ import { ILogService } from '../../log/common/log.js';
 import { redactNexusSecrets } from '../common/nexusRedaction.js';
 import {
 	INexusBackendHealth,
+	INexusMasterPlanSummary,
 	INexusModelSummary,
 	INexusProviderConnectionStatus,
 	INexusSessionUsageSummary,
 	INexusStartChatStreamArgs,
 	INexusStreamEvent,
+	INexusTaskNodeSummary,
 	INexusToolCallItem,
 	INexusUsageMetrics,
 	isNexusProviderId,
@@ -75,6 +77,33 @@ interface IRawToolCall {
 	readonly opaque_thought_signature?: string | null;
 }
 
+interface IRawTaskNodeSummary {
+	readonly task_id: string;
+	readonly title: string;
+	readonly specialist_role: string;
+	readonly dependencies?: readonly string[];
+	readonly status: string;
+	readonly selected_model_id?: string | null;
+	readonly routing_reason?: string | null;
+	readonly requires_approval?: boolean;
+	readonly approval_reason?: string | null;
+	readonly result_summary?: string | null;
+}
+
+interface IRawMasterPlanSummary {
+	readonly run_id: string;
+	readonly intent: string;
+	readonly complexity_tier: string;
+	readonly desired_outcome: string;
+	readonly acceptance_criteria?: readonly string[];
+	readonly parallel_layers?: readonly (readonly string[])[];
+	readonly requires_approval?: boolean;
+	readonly approval_reasons?: readonly string[];
+	readonly verification_status?: string;
+	readonly verification_summary?: string;
+	readonly tasks?: readonly IRawTaskNodeSummary[];
+}
+
 interface IRawUsageMetrics {
 	readonly model_id: string;
 	readonly input_tokens: number;
@@ -98,6 +127,7 @@ interface IRawStreamEvent {
 	readonly step_label?: string | null;
 	readonly step_status?: NexusExecutionStageStatus | null;
 	readonly step_detail?: string | null;
+	readonly master_plan?: IRawMasterPlanSummary | null;
 	readonly tool_call?: IRawToolCall | null;
 	readonly structured_output_json?: string | null;
 	readonly usage?: IRawUsageMetrics | null;
@@ -177,6 +207,37 @@ function mapToolCall(raw: IRawToolCall): INexusToolCallItem {
 	};
 }
 
+function mapTaskNodeSummary(raw: IRawTaskNodeSummary): INexusTaskNodeSummary {
+	return {
+		taskId: raw.task_id,
+		title: raw.title,
+		specialistRole: raw.specialist_role,
+		dependencies: Array.isArray(raw.dependencies) ? raw.dependencies : [],
+		status: raw.status,
+		selectedModelId: raw.selected_model_id ?? null,
+		routingReason: raw.routing_reason ?? null,
+		requiresApproval: Boolean(raw.requires_approval),
+		approvalReason: raw.approval_reason ?? null,
+		resultSummary: raw.result_summary ? redactNexusSecrets(raw.result_summary) : null
+	};
+}
+
+function mapMasterPlanSummary(raw: IRawMasterPlanSummary): INexusMasterPlanSummary {
+	return {
+		runId: raw.run_id,
+		intent: raw.intent,
+		complexityTier: raw.complexity_tier,
+		desiredOutcome: redactNexusSecrets(raw.desired_outcome),
+		acceptanceCriteria: Array.isArray(raw.acceptance_criteria) ? raw.acceptance_criteria : [],
+		parallelLayers: Array.isArray(raw.parallel_layers) ? raw.parallel_layers : [],
+		requiresApproval: Boolean(raw.requires_approval),
+		approvalReasons: Array.isArray(raw.approval_reasons) ? raw.approval_reasons : [],
+		verificationStatus: raw.verification_status ?? 'planning',
+		verificationSummary: raw.verification_summary ? redactNexusSecrets(raw.verification_summary) : '',
+		tasks: Array.isArray(raw.tasks) ? raw.tasks.map(mapTaskNodeSummary) : []
+	};
+}
+
 function mapStreamEvent(raw: IRawStreamEvent): INexusStreamEvent {
 	return {
 		type: raw.type,
@@ -189,6 +250,7 @@ function mapStreamEvent(raw: IRawStreamEvent): INexusStreamEvent {
 		stepLabel: raw.step_label ?? undefined,
 		stepStatus: raw.step_status ?? undefined,
 		stepDetail: raw.step_detail ? redactNexusSecrets(raw.step_detail) : undefined,
+		masterPlan: raw.master_plan ? mapMasterPlanSummary(raw.master_plan) : undefined,
 		toolCall: raw.tool_call ? mapToolCall(raw.tool_call) : undefined,
 		structuredOutputJson: raw.structured_output_json ?? undefined,
 		usage: raw.usage ? mapUsageMetrics(raw.usage) : undefined,
@@ -247,14 +309,14 @@ export class NexusBackendSupervisor extends Disposable {
 		const providers = raw.providers.map(mapProviderStatus);
 		const configuredProviders = providers.filter(p => p.connected).map(p => p.providerId);
 		return {
-			phase: 2,
+			phase: 3,
 			state: 'connected',
 			backendSupervisorConfigured: true,
 			configuredProviders,
 			providers,
 			sessionUsage: mapSessionUsage(raw.session_usage),
 			electronSecurityPreserved: true,
-			message: backendMessage ?? `Supervised FastAPI Model Gateway v${raw.version} active on 127.0.0.1:${this._port}.`,
+			message: backendMessage ?? `Supervised FastAPI Master Agent & Model Gateway v${raw.version} active on 127.0.0.1:${this._port}.`,
 			checkedAt: Date.now()
 		};
 	}

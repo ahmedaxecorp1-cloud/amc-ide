@@ -1,3 +1,3 @@
-"""NEXUS IDE local FastAPI Model Gateway and Agentic Backend package."""
+"""NEXUS IDE local FastAPI Model Gateway and Master Agent Backend package."""
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"

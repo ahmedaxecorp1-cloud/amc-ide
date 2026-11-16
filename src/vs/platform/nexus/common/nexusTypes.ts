@@ -116,6 +116,33 @@ export interface INexusToolCallItem {
 	readonly opaqueThoughtSignature?: string | null;
 }
 
+export interface INexusTaskNodeSummary {
+	readonly taskId: string;
+	readonly title: string;
+	readonly specialistRole: string;
+	readonly dependencies: readonly string[];
+	readonly status: string;
+	readonly selectedModelId?: string | null;
+	readonly routingReason?: string | null;
+	readonly requiresApproval?: boolean;
+	readonly approvalReason?: string | null;
+	readonly resultSummary?: string | null;
+}
+
+export interface INexusMasterPlanSummary {
+	readonly runId: string;
+	readonly intent: string;
+	readonly complexityTier: string;
+	readonly desiredOutcome: string;
+	readonly acceptanceCriteria: readonly string[];
+	readonly parallelLayers: readonly (readonly string[])[];
+	readonly requiresApproval: boolean;
+	readonly approvalReasons: readonly string[];
+	readonly verificationStatus: string;
+	readonly verificationSummary: string;
+	readonly tasks: readonly INexusTaskNodeSummary[];
+}
+
 export interface INexusChatHistoryItem {
 	readonly role: 'system' | 'user' | 'assistant' | 'tool';
 	readonly content: string;
@@ -136,6 +163,7 @@ export interface INexusTurn {
 	readonly timestamp: number;
 	readonly content: string;
 	readonly thinking?: string;
+	readonly masterPlan?: INexusMasterPlanSummary;
 	readonly toolCalls?: readonly INexusToolCallItem[];
 	readonly structuredOutputJson?: string;
 	readonly usage?: INexusUsageMetrics;
@@ -148,7 +176,7 @@ export interface INexusTurn {
 }
 
 export interface INexusBackendHealth {
-	readonly phase: 2;
+	readonly phase: 2 | 3;
 	readonly state: NexusBackendConnectionState;
 	readonly backendSupervisorConfigured: boolean;
 	readonly configuredProviders: readonly NexusProviderId[];
@@ -161,6 +189,8 @@ export interface INexusBackendHealth {
 
 export type NexusStreamEventType =
 	| 'routing'
+	| 'master_plan'
+	| 'task_update'
 	| 'trace_step'
 	| 'thinking_delta'
 	| 'text_delta'
@@ -182,6 +212,7 @@ export interface INexusStreamEvent {
 	readonly stepLabel?: string;
 	readonly stepStatus?: NexusExecutionStageStatus;
 	readonly stepDetail?: string;
+	readonly masterPlan?: INexusMasterPlanSummary;
 	readonly toolCall?: INexusToolCallItem;
 	readonly structuredOutputJson?: string;
 	readonly usage?: INexusUsageMetrics;

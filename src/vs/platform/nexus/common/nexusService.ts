@@ -96,7 +96,7 @@ export class NexusClientServiceBase extends Disposable implements INexusService 
 		this._activeProvider = isNexusProviderId(storedProvider) ? storedProvider : 'openai';
 
 		this._backendHealth = {
-			phase: 2,
+			phase: 3,
 			state: 'starting',
 			backendSupervisorConfigured: false,
 			configuredProviders: [],
@@ -177,7 +177,7 @@ export class NexusClientServiceBase extends Disposable implements INexusService 
 			const message = error instanceof Error ? redactNexusSecrets(error.message) : localize('nexus.health.ipcError', "Unable to query main-process NEXUS bridge.");
 			this.logService.error('[nexus] Failed to retrieve backend health via IPC', message);
 			const degradedHealth: INexusBackendHealth = {
-				phase: 2,
+				phase: 3,
 				state: 'error',
 				backendSupervisorConfigured: false,
 				configuredProviders: [],
@@ -377,6 +377,15 @@ export class NexusClientServiceBase extends Disposable implements INexusService 
 					...turn,
 					modelId: event.modelId ?? turn.modelId
 				}));
+				break;
+			case 'master_plan':
+				if (event.masterPlan) {
+					this.updateTurnByRequestId(event.requestId, turn => ({
+						...turn,
+						masterPlan: event.masterPlan,
+						modelId: event.modelId ?? turn.modelId
+					}));
+				}
 				break;
 			case 'trace_step':
 				if (event.stepId && event.stepLabel && event.stepStatus) {

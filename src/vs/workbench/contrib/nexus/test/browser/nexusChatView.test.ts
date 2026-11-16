@@ -107,6 +107,35 @@ class StubNexusBridge extends Disposable implements INexusMainBridgeService {
 		const modelId = args.providerId === 'openai' ? 'gpt-5-mini' : 'claude-sonnet-4-5';
 		queueMicrotask(() => {
 			this._onDidStreamEvent.fire({
+				type: 'master_plan',
+				requestId: args.requestId,
+				sessionId: args.sessionId,
+				providerId: args.providerId,
+				modelId,
+				masterPlan: {
+					runId: 'run_ui_1',
+					intent: 'architecture_design',
+					complexityTier: 'tier_2_multi_dag',
+					desiredOutcome: 'Summarize repository architecture',
+					acceptanceCriteria: ['Honor selected provider'],
+					parallelLayers: [['task_1_research']],
+					requiresApproval: false,
+					approvalReasons: [],
+					verificationStatus: 'staged_awaiting_phase4_runtime',
+					verificationSummary: 'Validated 1 DAG task.',
+					tasks: [
+						{
+							taskId: 'task_1_research',
+							title: 'Inspect project context',
+							specialistRole: 'research',
+							dependencies: [],
+							status: 'awaiting_specialist_runtime',
+							selectedModelId: modelId
+						}
+					]
+				}
+			});
+			this._onDidStreamEvent.fire({
 				type: 'routing',
 				requestId: args.requestId,
 				sessionId: args.sessionId,
@@ -252,6 +281,8 @@ suite('NexusChatWidget', () => {
 		const assistantCard = container.querySelector('.nexus-turn-assistant') as HTMLElement | null;
 		assert.ok(assistantCard);
 		assert.ok(assistantCard.textContent?.includes('Streaming response chunk.'));
+		assert.ok(assistantCard.querySelector('.nexus-master-plan')?.textContent?.includes('architecture_design'));
+		assert.strictEqual(assistantCard.querySelectorAll('.nexus-dag-task').length, 1);
 		assert.ok(assistantCard.querySelector('.nexus-model-badge')?.textContent?.includes('gpt-5-mini'));
 		assert.ok(assistantCard.querySelector('.nexus-usage-footer')?.textContent?.includes('250 total tok'));
 

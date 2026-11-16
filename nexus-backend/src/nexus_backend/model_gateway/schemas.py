@@ -75,15 +75,20 @@ class ModelDescriptor(ModelSummary):
 
 
 class ModelRequirements(BaseModel):
-	"""Capabilities required by a task when the router selects an eligible model."""
+	"""Capabilities and priorities required by a task when the router selects an eligible model."""
 
 	require_streaming: bool = True
 	require_tools: bool = False
 	require_structured_output: bool = False
 	require_reasoning: bool = False
 	require_vision: bool = False
+	require_image_generation: bool = False
+	require_coding: bool = False
 	estimated_input_tokens: int = 1024
 	reasoning_effort: Literal["low", "medium", "high"] = "medium"
+	task_complexity: Literal["simple", "moderate", "complex", "critical"] = "moderate"
+	latency_priority: Literal["low", "balanced", "high"] = "balanced"
+	cost_priority: Literal["low", "balanced", "high"] = "balanced"
 
 
 class RateLimitSnapshot(BaseModel):
@@ -156,6 +161,8 @@ class GatewayChatRequest(BaseModel):
 	structured_output: StructuredOutputSpec | None = None
 	requirements: ModelRequirements = Field(default_factory=ModelRequirements)
 	max_output_tokens: int = 4096
+	workspace_root: str | None = None
+	context_paths: list[str] = Field(default_factory=list)
 
 
 class ConnectProviderRequest(BaseModel):
@@ -170,6 +177,8 @@ class StreamEvent(BaseModel):
 
 	type: Literal[
 		"routing",
+		"master_plan",
+		"task_update",
 		"trace_step",
 		"thinking_delta",
 		"text_delta",
@@ -192,6 +201,8 @@ class StreamEvent(BaseModel):
 	tool_call: ToolCall | None = None
 	structured_output_json: str | None = None
 	usage: UsageMetrics | None = None
+	master_plan: dict[str, Any] | None = None
+	task_update: dict[str, Any] | None = None
 	error_code: str | None = None
 	error_message: str | None = None
 	retryable: bool = False

@@ -118,6 +118,35 @@ class TestBridgeImplementation extends Disposable implements INexusMainBridgeSer
 		const modelId = args.providerId === 'openai' ? 'gpt-5-mini' : 'claude-sonnet-4-5';
 		queueMicrotask(() => {
 			this._onDidStreamEvent.fire({
+				type: 'master_plan',
+				requestId: args.requestId,
+				sessionId: args.sessionId,
+				providerId: args.providerId,
+				modelId,
+				masterPlan: {
+					runId: 'run_test_1',
+					intent: 'code_implementation',
+					complexityTier: 'tier_2_multi_dag',
+					desiredOutcome: 'Fulfill code_implementation request',
+					acceptanceCriteria: ['Honor user-selected AI provider'],
+					parallelLayers: [['task_1_research'], ['task_2_backend']],
+					requiresApproval: false,
+					approvalReasons: [],
+					verificationStatus: 'staged_awaiting_phase4_runtime',
+					verificationSummary: 'All DAG tasks validated and routed.',
+					tasks: [
+						{
+							taskId: 'task_1_research',
+							title: 'Inspect project context',
+							specialistRole: 'research',
+							dependencies: [],
+							status: 'awaiting_specialist_runtime',
+							selectedModelId: modelId
+						}
+					]
+				}
+			});
+			this._onDidStreamEvent.fire({
 				type: 'routing',
 				requestId: args.requestId,
 				sessionId: args.sessionId,
@@ -308,6 +337,8 @@ suite('NexusService', () => {
 		assert.strictEqual(turns[0].role, 'user');
 		assert.strictEqual(turns[1].role, 'assistant');
 		assert.strictEqual(turns[1].modelId, 'gpt-5-mini');
+		assert.strictEqual(turns[1].masterPlan?.intent, 'code_implementation');
+		assert.strictEqual(turns[1].masterPlan?.tasks.length, 1);
 		assert.strictEqual(turns[1].content, 'Hello from NEXUS.');
 		assert.strictEqual(turns[1].thinking, 'Analyzing code... ');
 		assert.strictEqual(turns[1].toolCalls?.length, 1);

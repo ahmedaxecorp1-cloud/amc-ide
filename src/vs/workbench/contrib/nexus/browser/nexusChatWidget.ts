@@ -344,10 +344,51 @@ export class NexusChatWidget extends Disposable {
 					append(leftMeta, $('span.nexus-model-badge', undefined, turn.modelId));
 				}
 
-				if (status === 'running') {
+				if (turn.status === 'running') {
 					append(meta, $('span.nexus-turn-state.is-streaming', undefined, localize('nexus.turn.streamingState', "Streaming...")));
 				} else if (status === 'canceled') {
 					append(meta, $('span.nexus-turn-state.is-canceled', undefined, localize('nexus.turn.canceledState', "Canceled")));
+				}
+
+				if (turn.masterPlan) {
+					const plan = turn.masterPlan;
+					const planBox = append(assistantCard, $('.nexus-master-plan'));
+					planBox.dataset.verification = plan.verificationStatus;
+
+					const planHeader = append(planBox, $('.nexus-plan-header'));
+					append(planHeader, $('span.nexus-plan-title', undefined, localize('nexus.plan.title', "Master Agent Plan")));
+					const badgeRow = append(planHeader, $('.nexus-plan-badges'));
+					append(badgeRow, $('span.nexus-plan-badge', undefined, plan.intent));
+					append(badgeRow, $('span.nexus-plan-badge', undefined, plan.complexityTier));
+					append(badgeRow, $('span.nexus-plan-status', undefined, plan.verificationStatus));
+
+					append(planBox, $('.nexus-plan-outcome', undefined, plan.desiredOutcome));
+
+					if (plan.tasks.length > 0) {
+						const taskList = append(planBox, $('.nexus-dag-task-list'));
+						for (const task of plan.tasks) {
+							const taskRow = append(taskList, $('.nexus-dag-task'));
+							taskRow.dataset.status = task.status;
+
+							const taskTop = append(taskRow, $('.nexus-dag-task-top'));
+							append(taskTop, $('span.nexus-dag-task-title', undefined, `${task.taskId}: ${task.title}`));
+							append(taskTop, $('span.nexus-dag-task-status', undefined, task.status));
+
+							const taskMeta = append(taskRow, $('.nexus-dag-task-meta'));
+							append(taskMeta, $('span.nexus-dag-specialist-badge', undefined, task.specialistRole));
+							if (task.selectedModelId) {
+								append(taskMeta, $('span.nexus-model-badge', undefined, task.selectedModelId));
+							}
+							const depLabel = task.dependencies.length > 0
+								? localize('nexus.plan.dependsOn', "depends on: {0}", task.dependencies.join(', '))
+								: localize('nexus.plan.rootTask', "root task");
+							append(taskMeta, $('span.nexus-dag-deps', undefined, depLabel));
+						}
+					}
+
+					if (plan.verificationSummary) {
+						append(planBox, $('.nexus-plan-verification', undefined, plan.verificationSummary));
+					}
 				}
 
 				if (turn.thinking) {

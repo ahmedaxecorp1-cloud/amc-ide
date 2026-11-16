@@ -435,6 +435,111 @@
 	color: var(--vscode-descriptionForeground);
 }
 
+/* Master Agent Plan & Task DAG Card */
+.nexus-master-plan {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vscode-spacing-size60);
+	padding: var(--vscode-spacing-size80);
+	border-radius: var(--vscode-cornerRadius-small);
+	background-color: var(--vscode-textCodeBlock-background);
+	border: var(--vscode-strokeThickness) solid var(--vscode-widget-border);
+}
+
+.nexus-plan-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--vscode-spacing-size60);
+	flex-wrap: wrap;
+}
+
+.nexus-plan-title {
+	font-size: var(--vscode-fontSize-label2);
+	font-weight: var(--vscode-fontWeight-semiBold);
+	color: var(--vscode-editorInfo-foreground);
+}
+
+.nexus-plan-badges {
+	display: flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size40);
+	flex-wrap: wrap;
+}
+
+.nexus-plan-badge,
+.nexus-dag-specialist-badge {
+	display: inline-flex;
+	align-items: center;
+	padding: var(--vscode-spacing-sizeNone) var(--vscode-spacing-size60);
+	border-radius: var(--vscode-cornerRadius-xSmall);
+	border: var(--vscode-strokeThickness) solid var(--vscode-widget-border);
+	font-size: var(--vscode-fontSize-label3);
+	color: var(--vscode-foreground);
+}
+
+.nexus-plan-status {
+	font-size: var(--vscode-fontSize-label3);
+	font-weight: var(--vscode-fontWeight-semiBold);
+	color: var(--vscode-charts-green);
+}
+
+.nexus-plan-outcome {
+	font-size: var(--vscode-fontSize-label3);
+	color: var(--vscode-foreground);
+	line-height: 1.4;
+}
+
+.nexus-dag-task-list {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vscode-spacing-size40);
+}
+
+.nexus-dag-task {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vscode-spacing-size20);
+	padding: var(--vscode-spacing-size40) var(--vscode-spacing-size60);
+	border-radius: var(--vscode-cornerRadius-xSmall);
+	background-color: var(--vscode-sideBar-background);
+	border: var(--vscode-strokeThickness) solid var(--vscode-editorWidget-border);
+}
+
+.nexus-dag-task-top {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--vscode-spacing-size60);
+}
+
+.nexus-dag-task-title {
+	font-size: var(--vscode-fontSize-label2);
+	font-weight: var(--vscode-fontWeight-semiBold);
+	color: var(--vscode-foreground);
+}
+
+.nexus-dag-task-status {
+	font-size: var(--vscode-fontSize-label3);
+	color: var(--vscode-descriptionForeground);
+}
+
+.nexus-dag-task-meta {
+	display: flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size60);
+	flex-wrap: wrap;
+	font-size: var(--vscode-fontSize-label3);
+	color: var(--vscode-descriptionForeground);
+}
+
+.nexus-plan-verification {
+	font-size: var(--vscode-fontSize-label3);
+	color: var(--vscode-descriptionForeground);
+	border-top: var(--vscode-strokeThickness) solid var(--vscode-widget-border);
+	padding-top: var(--vscode-spacing-size40);
+}
+
 .nexus-thinking-details {
 	border-radius: var(--vscode-cornerRadius-small);
 	border: var(--vscode-strokeThickness) solid var(--vscode-widget-border);

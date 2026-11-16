@@ -117,3 +117,63 @@ class UsageRecordRow(Base):
 	cost_provenance: Mapped[str] = mapped_column(String(32), default="unknown", nullable=False)
 	latency_ms: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 	created_at: Mapped[int] = mapped_column(Integer, default=_now_ms, nullable=False)
+
+
+class OrchestrationRunRow(Base):
+	"""Persisted Master Agent orchestration run state and structured plan."""
+
+	__tablename__ = "orchestration_runs"
+
+	run_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+	session_id: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+	provider_id: Mapped[str] = mapped_column(String(32), nullable=False)
+	user_prompt: Mapped[str] = mapped_column(Text, nullable=False)
+	intent: Mapped[str] = mapped_column(String(48), nullable=False)
+	complexity_tier: Mapped[str] = mapped_column(String(32), nullable=False)
+	status: Mapped[str] = mapped_column(String(32), default="pending", nullable=False)
+	plan_json: Mapped[str] = mapped_column(Text, nullable=False)
+	report_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+	budget_json: Mapped[str] = mapped_column(Text, nullable=False)
+	created_at: Mapped[int] = mapped_column(Integer, default=_now_ms, nullable=False)
+	updated_at: Mapped[int] = mapped_column(Integer, default=_now_ms, nullable=False)
+
+
+class OrchestrationTaskRow(Base):
+	"""Persisted DAG task lifecycle node within an orchestration run."""
+
+	__tablename__ = "orchestration_tasks"
+	__table_args__ = (UniqueConstraint("run_id", "task_id", name="uq_run_task_id"),)
+
+	id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+	run_id: Mapped[str] = mapped_column(
+		String(64),
+		ForeignKey("orchestration_runs.run_id", ondelete="CASCADE"),
+		index=True,
+		nullable=False,
+	)
+	task_id: Mapped[str] = mapped_column(String(64), nullable=False)
+	title: Mapped[str] = mapped_column(String(200), nullable=False)
+	specialist_role: Mapped[str] = mapped_column(String(48), nullable=False)
+	status: Mapped[str] = mapped_column(String(32), default="pending", nullable=False)
+	dependencies_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+	selected_model_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+	routing_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+	result_summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+	error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+	retry_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+	started_at: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+	completed_at: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+
+
+class AuditEventRow(Base):
+	"""Persisted security and policy audit log event."""
+
+	__tablename__ = "security_audit_events"
+
+	id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+	session_id: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+	run_id: Mapped[Optional[str]] = mapped_column(String(64), index=True, nullable=True)
+	event_type: Mapped[str] = mapped_column(String(64), nullable=False)
+	severity: Mapped[str] = mapped_column(String(24), default="info", nullable=False)
+	detail: Mapped[str] = mapped_column(Text, nullable=False)
+	created_at: Mapped[int] = mapped_column(Integer, default=_now_ms, nullable=False)

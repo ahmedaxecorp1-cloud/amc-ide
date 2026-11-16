@@ -14,7 +14,7 @@ from ..security.redactor import default_redactor
 from ..storage.database import DatabaseManager
 from .adapters import AnthropicAdapter, GeminiAdapter, OpenAIAdapter, ProviderAdapter
 from .capability_registry import CapabilityRegistry
-from .errors import GatewayError, ProviderNotConnectedError
+from .errors import GatewayError, InvalidRequestError, ProviderNotConnectedError
 from .rate_limiter import RateLimitTracker
 from .router import ModelRouter
 from .schemas import (
@@ -45,6 +45,14 @@ class ModelGateway:
 		self.capability_registry = CapabilityRegistry()
 		self.rate_limiter = RateLimitTracker()
 		self.router = ModelRouter(self.rate_limiter)
+
+		from ..master_agent.master_agent import MasterAgent
+
+		self.master_agent = MasterAgent(
+			db=self.db,
+			router=self.router,
+			default_workspace_root=config.db_path.parent.parent if config.db_path else None,
+		)
 
 		if adapters is not None:
 			self.adapters = adapters
@@ -264,6 +272,106 @@ class ModelGateway:
 				candidates = await self._adapter(request.provider_id).discover_models(api_key)
 				await self.db.replace_discovered_models(request.provider_id, candidates)
 
+			from ..master_agent.planner import InvalidPlanError
+			from ..orchestrator.dag import BudgetExceededError
+
+			try:
+				plan = await self.master_agent.build_and_persist_plan(
+					session_id=request.session_id,
+					provider_id=request.provider_id,
+					prompt=request.prompt,
+					workspace_root=request.workspace_root,
+					context_paths=request.context_paths,
+				)
+			except (InvalidPlanError, BudgetExceededError) as exc:
+				raise InvalidRequestError(request.provider_id, str(exc)) from exc
+
+			plan_step = {
+				"id": "master-planning",
+				"label": "Master Agent Analysis & DAG Planning",
+				"status": "completed",
+				"detail": (
+					f"Intent '{plan.analysis.intent}' ({plan.analysis.complexity_tier}) -> "
+					f"{len(plan.tasks)} task(s) across {len(plan.parallel_layers)} parallel wave(s)."
+				),
+			}
+			trace_steps.append(plan_step)
+			yield StreamEvent(
+				type="trace_step",
+				request_id=request.request_id,
+				session_id=request.session_id,
+				provider_id=request.provider_id,
+				step_id=plan_step["id"],
+				step_label=plan_step["label"],
+				step_status="completed",
+				step_detail=plan_step["detail"],
+			)
+			yield StreamEvent(
+				type="master_plan",
+				request_id=request.request_id,
+				session_id=request.session_id,
+				provider_id=request.provider_id,
+				master_plan=self.master_agent.to_ui_plan_summary(plan),
+			)
+
+			report = await self.master_agent.execute_plan(plan, candidates=candidates)
+			dag_status = "completed" if report.verification.passed else "blocked"
+			dag_step = {
+				"id": "dag-orchestration",
+				"label": "Task DAG & Specialist Routing",
+				"status": dag_status,
+				"detail": report.verification.summary,
+			}
+			trace_steps.append(dag_step)
+			yield StreamEvent(
+				type="trace_step",
+				request_id=request.request_id,
+				session_id=request.session_id,
+				provider_id=request.provider_id,
+				model_id=report.primary_model_id,
+				step_id=dag_step["id"],
+				step_label=dag_step["label"],
+				step_status=dag_status,  # type: ignore[arg-type]
+				step_detail=dag_step["detail"],
+			)
+			yield StreamEvent(
+				type="master_plan",
+				request_id=request.request_id,
+				session_id=request.session_id,
+				provider_id=request.provider_id,
+				model_id=report.primary_model_id,
+				master_plan=self.master_agent.to_ui_plan_summary(plan, report.tasks, report.verification),
+			)
+
+			if report.verification.status == "paused_approval_gate":
+				collected_text.append(report.markdown_report)
+				yield StreamEvent(
+					type="text_delta",
+					request_id=request.request_id,
+					session_id=request.session_id,
+					provider_id=request.provider_id,
+					model_id=report.primary_model_id,
+					delta=report.markdown_report,
+				)
+				await self.db.save_turn(
+					turn_id=assistant_turn_id,
+					session_id=request.session_id,
+					role="assistant",
+					provider_id=request.provider_id,
+					model_id=report.primary_model_id,
+					content="".join(collected_text),
+					status="blocked",
+					trace=trace_steps,
+				)
+				yield StreamEvent(
+					type="done",
+					request_id=request.request_id,
+					session_id=request.session_id,
+					provider_id=request.provider_id,
+					model_id=report.primary_model_id,
+				)
+				return
+
 			excluded: set[str] = set()
 			attempts = 0
 			emitted_content = False
@@ -284,7 +392,7 @@ class ModelGateway:
 					"status": "completed",
 					"detail": decision.reason,
 				}
-				trace_steps = [route_step]
+				trace_steps = [plan_step, dag_step, route_step]
 				yield StreamEvent(
 					type="routing",
 					request_id=request.request_id,
