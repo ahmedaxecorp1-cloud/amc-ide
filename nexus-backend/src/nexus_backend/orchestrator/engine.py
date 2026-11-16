@@ -6,12 +6,15 @@ import asyncio
 import time
 from collections.abc import Awaitable, Callable
 
-from ..agent_registry.contracts import AgentBlueprintCatalog, ISpecialistExecutor, Phase3ContractSpecialistExecutor
+from ..agent_factory.factory import DynamicAgentFactory
+from ..agent_registry.contracts import AgentBlueprintCatalog, ISpecialistExecutor
+from ..agent_registry.registry import AgentRegistry
 from ..agent_registry.schemas import TaskAssignmentInput
 from ..model_gateway.errors import GatewayError
 from ..model_gateway.router import ModelRouter
 from ..model_gateway.schemas import ModelDescriptor, ModelRequirements, ProviderId
 from ..security.policy import ExecutionBudget
+from ..specialist_runtime.runtime import SharedSpecialistRuntime
 from ..storage.database import DatabaseManager
 from .dag import BudgetExceededError, InvalidTaskTransitionError, TaskDAG, TaskNode, TaskStatus
 
@@ -76,12 +79,23 @@ class TaskOrchestrator:
 		db: DatabaseManager,
 		router: ModelRouter,
 		catalog: AgentBlueprintCatalog | None = None,
+		registry: AgentRegistry | None = None,
+		factory: DynamicAgentFactory | None = None,
 		executor: ISpecialistExecutor | None = None,
 	) -> None:
 		self.db = db
 		self.router = router
 		self.catalog = catalog or AgentBlueprintCatalog()
-		self.executor = executor or Phase3ContractSpecialistExecutor()
+		self.registry = registry or AgentRegistry(db, self.catalog)
+		self.factory = factory or DynamicAgentFactory(
+			registry=self.registry,
+			router=self.router,
+			catalog=self.catalog,
+		)
+		self.executor = executor or SharedSpecialistRuntime(
+			registry=self.registry,
+			db=self.db,
+		)
 		self._canceled_runs: set[str] = set()
 
 	def cancel_run(self, run_id: str) -> None:
@@ -136,6 +150,11 @@ class TaskOrchestrator:
 			result_summary=node.result_summary,
 			error_message=node.error_message,
 			retry_count=node.retry_count,
+			agent_id=node.agent_id,
+			agent_version=node.agent_version,
+			agent_source=node.agent_source,
+			agent_lifecycle=node.agent_lifecycle,
+			execution_mode=node.execution_mode,
 			started_at=node.started_at_ms,
 			completed_at=node.completed_at_ms,
 		)
@@ -242,6 +261,7 @@ class TaskOrchestrator:
 					*(
 						self._run_single_task(
 							run_id=run_id,
+							session_id=session_id,
 							provider_id=provider_id,
 							node=node,
 							dag=dag,
@@ -265,6 +285,7 @@ class TaskOrchestrator:
 		self,
 		*,
 		run_id: str,
+		session_id: str = "system",
 		provider_id: ProviderId,
 		node: TaskNode,
 		dag: TaskDAG,
@@ -274,7 +295,33 @@ class TaskOrchestrator:
 		bounded_context: str,
 		on_task_update: TaskUpdateCallback | None,
 	) -> None:
-		spec = self.catalog.get_specialist(node.specialist_role)
+		try:
+			resolved = await self.factory.resolve_or_create_specialist(
+				role=node.specialist_role,
+				required_capabilities=node.required_capabilities,
+				domain_tags=node.domain_tags,
+				task_title=node.title,
+				task_objective=node.objective,
+				parent_permissions=node.tool_permissions,
+				session_id=session_id,
+				run_id=run_id,
+				provider_id=provider_id,
+				provider_models=candidates if candidates else None,
+			)
+			spec = resolved.spec
+			node.agent_id = spec.agent_id
+			node.agent_display_name = spec.display_name
+			node.agent_version = spec.version
+			node.agent_source = resolved.source
+			node.agent_lifecycle = spec.lifecycle
+			node.execution_mode = spec.execution_mode
+		except Exception as exc:
+			transition_task_status(node, "running")
+			transition_task_status(node, "failed")
+			node.error_message = str(exc)
+			await self._notify_and_persist(run_id, node, on_task_update)
+			return
+
 		reqs = self._build_model_requirements(
 			node,
 			complexity_tier,
@@ -313,10 +360,12 @@ class TaskOrchestrator:
 			}
 			assignment = TaskAssignmentInput(
 				run_id=run_id,
+				session_id=session_id,
 				task_id=node.task_id,
 				title=node.title,
 				objective=node.objective,
 				specialist_spec=spec,
+				agent_source=node.agent_source or "reused",
 				provider_id=provider_id,
 				selected_model_id=node.selected_model_id,
 				routing_reason=node.routing_reason or "",
@@ -332,6 +381,7 @@ class TaskOrchestrator:
 				)
 				if output.status == "failed":
 					raise RuntimeError(output.error_message or output.summary or "Specialist task failed.")
+				node.execution_mode = output.execution_mode
 				transition_task_status(node, output.status)
 				node.result_summary = output.summary
 				node.error_message = None

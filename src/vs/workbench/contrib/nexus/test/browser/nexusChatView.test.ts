@@ -129,7 +129,13 @@ class StubNexusBridge extends Disposable implements INexusMainBridgeService {
 							title: 'Inspect project context',
 							specialistRole: 'research',
 							dependencies: [],
-							status: 'awaiting_specialist_runtime',
+							status: 'completed',
+							agentId: 'dyn_research_graphql_v1_0_0',
+							agentDisplayName: 'Codebase Researcher (Graphql)',
+							agentVersion: '1.0.0',
+							agentSource: 'created',
+							agentLifecycle: 'permanent',
+							executionMode: 'model_only_phase4',
 							selectedModelId: modelId
 						}
 					]
@@ -283,6 +289,7 @@ suite('NexusChatWidget', () => {
 		assert.ok(assistantCard.textContent?.includes('Streaming response chunk.'));
 		assert.ok(assistantCard.querySelector('.nexus-master-plan')?.textContent?.includes('architecture_design'));
 		assert.strictEqual(assistantCard.querySelectorAll('.nexus-dag-task').length, 1);
+		assert.ok(assistantCard.querySelector('.nexus-dag-source-badge')?.textContent?.includes('Created'));
 		assert.ok(assistantCard.querySelector('.nexus-model-badge')?.textContent?.includes('gpt-5-mini'));
 		assert.ok(assistantCard.querySelector('.nexus-usage-footer')?.textContent?.includes('250 total tok'));
 

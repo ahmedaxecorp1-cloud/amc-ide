@@ -46,14 +46,6 @@ class ModelGateway:
 		self.rate_limiter = RateLimitTracker()
 		self.router = ModelRouter(self.rate_limiter)
 
-		from ..master_agent.master_agent import MasterAgent
-
-		self.master_agent = MasterAgent(
-			db=self.db,
-			router=self.router,
-			default_workspace_root=config.db_path.parent.parent if config.db_path else None,
-		)
-
 		if adapters is not None:
 			self.adapters = adapters
 		else:
@@ -80,6 +72,16 @@ class ModelGateway:
 					connect_timeout_sec=config.connect_timeout_sec,
 				),
 			}
+
+		from ..master_agent.master_agent import MasterAgent
+
+		self.master_agent = MasterAgent(
+			db=self.db,
+			router=self.router,
+			vault=self.vault,
+			adapters=self.adapters,
+			default_workspace_root=config.db_path.parent.parent if config.db_path else None,
+		)
 
 		self._active_tasks: dict[str, asyncio.Task[Any]] = {}
 

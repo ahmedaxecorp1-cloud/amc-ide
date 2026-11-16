@@ -83,6 +83,12 @@ interface IRawTaskNodeSummary {
 	readonly specialist_role: string;
 	readonly dependencies?: readonly string[];
 	readonly status: string;
+	readonly agent_id?: string | null;
+	readonly agent_display_name?: string | null;
+	readonly agent_version?: string | null;
+	readonly agent_source?: 'reused' | 'created' | null;
+	readonly agent_lifecycle?: string | null;
+	readonly execution_mode?: string | null;
 	readonly selected_model_id?: string | null;
 	readonly routing_reason?: string | null;
 	readonly requires_approval?: boolean;
@@ -214,6 +220,12 @@ function mapTaskNodeSummary(raw: IRawTaskNodeSummary): INexusTaskNodeSummary {
 		specialistRole: raw.specialist_role,
 		dependencies: Array.isArray(raw.dependencies) ? raw.dependencies : [],
 		status: raw.status,
+		agentId: raw.agent_id ?? null,
+		agentDisplayName: raw.agent_display_name ?? null,
+		agentVersion: raw.agent_version ?? null,
+		agentSource: raw.agent_source === 'created' || raw.agent_source === 'reused' ? raw.agent_source : null,
+		agentLifecycle: raw.agent_lifecycle ?? null,
+		executionMode: raw.execution_mode ?? null,
 		selectedModelId: raw.selected_model_id ?? null,
 		routingReason: raw.routing_reason ?? null,
 		requiresApproval: Boolean(raw.requires_approval),
@@ -309,7 +321,7 @@ export class NexusBackendSupervisor extends Disposable {
 		const providers = raw.providers.map(mapProviderStatus);
 		const configuredProviders = providers.filter(p => p.connected).map(p => p.providerId);
 		return {
-			phase: 3,
+			phase: 4,
 			state: 'connected',
 			backendSupervisorConfigured: true,
 			configuredProviders,

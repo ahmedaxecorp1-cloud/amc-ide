@@ -122,6 +122,12 @@ export interface INexusTaskNodeSummary {
 	readonly specialistRole: string;
 	readonly dependencies: readonly string[];
 	readonly status: string;
+	readonly agentId?: string | null;
+	readonly agentDisplayName?: string | null;
+	readonly agentVersion?: string | null;
+	readonly agentSource?: 'reused' | 'created' | null;
+	readonly agentLifecycle?: string | null;
+	readonly executionMode?: string | null;
 	readonly selectedModelId?: string | null;
 	readonly routingReason?: string | null;
 	readonly requiresApproval?: boolean;
@@ -176,7 +182,7 @@ export interface INexusTurn {
 }
 
 export interface INexusBackendHealth {
-	readonly phase: 2 | 3;
+	readonly phase: 2 | 3 | 4;
 	readonly state: NexusBackendConnectionState;
 	readonly backendSupervisorConfigured: boolean;
 	readonly configuredProviders: readonly NexusProviderId[];

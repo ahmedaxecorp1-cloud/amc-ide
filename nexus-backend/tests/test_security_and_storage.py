@@ -173,7 +173,7 @@ async def test_fastapi_routes_enforce_bearer_token(tmp_path: Path) -> None:
 			ok = await client.get("/v1/health", headers={"Authorization": f"Bearer {token}"})
 			assert ok.status_code == 200
 			body = ok.json()
-			assert body["phase"] == 3
+			assert body["phase"] == 4
 			assert body["status"] == "connected"
 			assert len(body["providers"]) == 3
 	finally:

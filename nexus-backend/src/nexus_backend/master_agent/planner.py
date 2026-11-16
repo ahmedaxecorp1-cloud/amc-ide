@@ -21,6 +21,26 @@ class InvalidPlanError(ValueError):
 	"""Raised when a Master Agent execution plan fails schema, specialist, security, or DAG validation."""
 
 
+_DYNAMIC_NICHE_DOMAIN_KEYWORDS: tuple[str, ...] = (
+	"graphql",
+	"rust",
+	"webgl",
+	"shader",
+	"kubernetes",
+	"cryptography",
+	"oauth2",
+	"grpc",
+	"websocket",
+	"wasm",
+	"telemetry",
+)
+
+
+def extract_niche_domain_tags(prompt: str) -> list[str]:
+	lower = prompt.lower()
+	return [kw for kw in _DYNAMIC_NICHE_DOMAIN_KEYWORDS if re.search(rf"\b{re.escape(kw)}\b", lower)]
+
+
 class RequestClassifier:
 	"""Classifies user intent, complexity tier, required capabilities, and security/approval triggers."""
 
@@ -289,6 +309,7 @@ class MasterPlanBuilder:
 			middle_roles = [roles[1]]
 
 		parallel_middle_ids: list[str] = []
+		niche_tags = extract_niche_domain_tags(prompt)
 		for idx, role in enumerate(middle_roles, start=2):
 			spec = self.catalog.get_specialist(role)
 			tid = f"task_{idx}_{role}"
@@ -307,12 +328,14 @@ class MasterPlanBuilder:
 			elif role == "database":
 				perms.write_globs = ["nexus-backend/**/storage/*.py"]
 
+			task_domain_tags = list(niche_tags) if idx == 2 and niche_tags else []
 			tasks.append(
 				TaskNode(
 					task_id=tid,
 					title=f"Execute {spec.display_name} workstream",
 					objective=f"Perform {spec.display_name} tasks for: {analysis.desired_outcome}",
 					specialist_role=role,
+					domain_tags=task_domain_tags,
 					dependencies=[root_id],
 					required_capabilities=spec.capability_requirements,
 					tool_permissions=perms,

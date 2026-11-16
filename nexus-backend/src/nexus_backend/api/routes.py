@@ -4,14 +4,22 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from .. import __version__
-from ..agent_registry.schemas import AgentSpecification
+from ..agent_registry.contracts import AgentValidationError, DuplicateAgentError
+from ..agent_registry.schemas import (
+	AgentLifecycleState,
+	AgentSpecification,
+	AgentStatus,
+	SpecialistCapabilityRequirements,
+	SpecialistRole,
+	ToolPermissionScope,
+)
 from ..master_agent.planner import InvalidPlanError
 from ..master_agent.schemas import ConsolidatedExecutionReport, MasterExecutionPlan
 from ..model_gateway.errors import GatewayError
@@ -38,18 +46,57 @@ class MasterPlanRequest(BaseModel):
 	budget: ExecutionBudget | None = None
 
 
+class CreateSpecialistRequest(BaseModel):
+	"""Payload accepted by POST /v1/specialists/create."""
+
+	role: SpecialistRole = "custom_specialist"
+	domain_tags: list[str] = Field(default_factory=list)
+	task_title: str
+	task_objective: str
+	required_capabilities: SpecialistCapabilityRequirements = Field(
+		default_factory=SpecialistCapabilityRequirements
+	)
+	parent_permissions: ToolPermissionScope | None = None
+	lifecycle: AgentLifecycleState = "permanent"
+	custom_slug: str | None = None
+	session_id: str = "system"
+	run_id: str | None = None
+	provider_id: ProviderId = "openai"
+
+
+class UpdateAgentStatusRequest(BaseModel):
+	"""Payload accepted by POST /v1/specialists/{slug}/{version}/status."""
+
+	status: AgentStatus
+	session_id: str = "system"
+
+
+class BumpSpecialistVersionRequest(BaseModel):
+	"""Payload accepted by POST /v1/specialists/{slug}/versions."""
+
+	updated_spec: AgentSpecification
+	bump: Literal["patch", "minor", "major"] = "minor"
+	deprecate_previous: bool = True
+	session_id: str = "system"
+
+
 def create_app(gateway: ModelGateway, auth_verifier: SessionAuthVerifier) -> FastAPI:
 	"""Construct the bearer-authenticated FastAPI application."""
 
 	@asynccontextmanager
 	async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 		await gateway.db.initialize()
+		await gateway.master_agent.registry.ensure_seeded()
 		try:
 			yield
 		finally:
 			await gateway.db.close()
 
-	app = FastAPI(title="NEXUS IDE Model Gateway & Master Agent", version=__version__, lifespan=lifespan)
+	app = FastAPI(
+		title="NEXUS IDE Model Gateway, Master Agent & Dynamic Agent Factory",
+		version=__version__,
+		lifespan=lifespan,
+	)
 	auth_dep = [Depends(auth_verifier)]
 
 	@app.get("/v1/health", dependencies=auth_dep)
@@ -57,7 +104,7 @@ def create_app(gateway: ModelGateway, auth_verifier: SessionAuthVerifier) -> Fas
 		statuses = await gateway.get_all_statuses()
 		usage = await gateway.get_usage_summary()
 		return {
-			"phase": 3,
+			"phase": 4,
 			"status": "connected",
 			"version": __version__,
 			"providers": [s.model_dump() for s in statuses],
@@ -95,8 +142,79 @@ def create_app(gateway: ModelGateway, auth_verifier: SessionAuthVerifier) -> Fas
 		return await gateway.disconnect_provider(provider_id)
 
 	@app.get("/v1/specialists", dependencies=auth_dep)
-	async def list_specialists() -> list[AgentSpecification]:
-		return gateway.master_agent.catalog.list_specialists()
+	async def list_specialists(
+		slug: str | None = None,
+		status: AgentStatus | None = None,
+		role: SpecialistRole | None = None,
+		lifecycle: AgentLifecycleState | None = None,
+		domain_tag: str | None = None,
+	) -> list[AgentSpecification]:
+		return await gateway.master_agent.registry.query_agents(
+			slug=slug,
+			status=status,
+			role=role,
+			lifecycle=lifecycle,
+			domain_tag=domain_tag,
+		)
+
+	@app.post("/v1/specialists/create", dependencies=auth_dep)
+	async def create_specialist(body: CreateSpecialistRequest) -> AgentSpecification:
+		try:
+			api_key = gateway.vault.get_key(body.provider_id)
+			models = await gateway.db.get_provider_descriptors(body.provider_id)
+			return await gateway.master_agent.factory.create_specialist_for_requirement(
+				role=body.role,
+				required_capabilities=body.required_capabilities,
+				domain_tags=body.domain_tags,
+				task_title=body.task_title,
+				task_objective=body.task_objective,
+				parent_permissions=body.parent_permissions,
+				session_id=body.session_id,
+				run_id=body.run_id,
+				provider_id=body.provider_id,
+				api_key=api_key,
+				provider_models=models if models else None,
+				lifecycle=body.lifecycle,
+				custom_slug=body.custom_slug,
+			)
+		except (AgentValidationError, DuplicateAgentError, ValueError) as exc:
+			raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+	@app.post("/v1/specialists/{slug}/versions", dependencies=auth_dep)
+	async def bump_specialist_version(
+		slug: str,
+		body: BumpSpecialistVersionRequest,
+	) -> AgentSpecification:
+		try:
+			return await gateway.master_agent.registry.register_new_version(
+				slug,
+				body.updated_spec,
+				bump=body.bump,
+				deprecate_previous=body.deprecate_previous,
+				session_id=body.session_id,
+			)
+		except (AgentValidationError, DuplicateAgentError, ValueError) as exc:
+			raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+	@app.post("/v1/specialists/{slug}/{version}/status", dependencies=auth_dep)
+	async def update_specialist_status(
+		slug: str,
+		version: str,
+		body: UpdateAgentStatusRequest,
+	) -> AgentSpecification:
+		try:
+			return await gateway.master_agent.registry.set_agent_status(
+				slug,
+				version,
+				body.status,
+				session_id=body.session_id,
+			)
+		except ValueError as exc:
+			raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+	@app.get("/v1/specialists/validation-history", dependencies=auth_dep)
+	async def get_specialist_validation_history(slug: str | None = None) -> list[dict[str, Any]]:
+		return await gateway.master_agent.registry.get_validation_history(slug)
 
 	@app.post("/v1/master/plan", dependencies=auth_dep)
 	async def create_master_plan(body: MasterPlanRequest) -> MasterExecutionPlan:

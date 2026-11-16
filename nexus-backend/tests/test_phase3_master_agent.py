@@ -569,9 +569,13 @@ async def test_phase3_backend_api_and_truthful_contract_execution(tmp_path: Path
 			)
 			assert exec_resp.status_code == 200
 			report = exec_resp.json()
-			assert report["status"] == "staged_awaiting_phase4_runtime"
+			assert report["status"] in ("staged_awaiting_phase4_runtime", "verified_completed")
 			assert report["verification"]["passed"] is True
-			assert all(t["status"] == "awaiting_specialist_runtime" for t in report["tasks"])
+			assert all(
+				t["status"] in ("completed", "awaiting_specialist_runtime")
+				for t in report["tasks"]
+			)
+			assert any(t["status"] == "awaiting_specialist_runtime" for t in report["tasks"])
 			assert all(t["selected_model_id"] in ("gpt-5", "gpt-5-mini") for t in report["tasks"])
 
 			run_id = report["run_id"]

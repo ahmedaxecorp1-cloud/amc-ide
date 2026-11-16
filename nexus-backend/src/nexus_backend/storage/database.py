@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import delete, event, select
+from sqlalchemy import delete, event, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
 from ..model_gateway.schemas import (
@@ -20,6 +20,7 @@ from ..model_gateway.schemas import (
 )
 from ..security.redactor import default_redactor
 from .models import (
+	AgentValidationLogRow,
 	AuditEventRow,
 	Base,
 	ChatSessionRow,
@@ -28,6 +29,7 @@ from .models import (
 	OrchestrationRunRow,
 	OrchestrationTaskRow,
 	ProviderStateRow,
+	RegisteredAgentRow,
 	UsageRecordRow,
 )
 
@@ -59,7 +61,25 @@ class DatabaseManager:
 	async def initialize(self) -> None:
 		async with self.engine.begin() as conn:
 			await conn.run_sync(Base.metadata.create_all)
+			await self._run_controlled_migrations(conn)
 			await self._seed_provider_rows(conn)
+
+	async def _run_controlled_migrations(self, conn: Any) -> None:
+		"""Idempotent schema migration adding Phase 4 columns to existing Phase 3 tables if missing."""
+		info_rows = (await conn.execute(text("PRAGMA table_info(orchestration_tasks)"))).all()
+		existing_cols = {str(r[1]) for r in info_rows}
+		phase4_cols = (
+			("agent_id", "VARCHAR(96)"),
+			("agent_version", "VARCHAR(32)"),
+			("agent_source", "VARCHAR(24)"),
+			("agent_lifecycle", "VARCHAR(24)"),
+			("execution_mode", "VARCHAR(32)"),
+		)
+		for col_name, col_type in phase4_cols:
+			if col_name not in existing_cols:
+				await conn.execute(
+					text(f"ALTER TABLE orchestration_tasks ADD COLUMN {col_name} {col_type}")
+				)
 
 	async def _seed_provider_rows(self, conn: Any) -> None:
 		for provider_id in ("openai", "anthropic", "gemini"):
@@ -428,6 +448,11 @@ class DatabaseManager:
 		result_summary: str | None = None,
 		error_message: str | None = None,
 		retry_count: int = 0,
+		agent_id: str | None = None,
+		agent_version: str | None = None,
+		agent_source: str | None = None,
+		agent_lifecycle: str | None = None,
+		execution_mode: str | None = None,
 		started_at: int | None = None,
 		completed_at: int | None = None,
 	) -> None:
@@ -464,6 +489,16 @@ class DatabaseManager:
 				existing.result_summary = safe_summary
 			existing.error_message = safe_error
 			existing.retry_count = retry_count
+			if agent_id is not None:
+				existing.agent_id = agent_id
+			if agent_version is not None:
+				existing.agent_version = agent_version
+			if agent_source is not None:
+				existing.agent_source = agent_source
+			if agent_lifecycle is not None:
+				existing.agent_lifecycle = agent_lifecycle
+			if execution_mode is not None:
+				existing.execution_mode = execution_mode
 			if started_at is not None:
 				existing.started_at = started_at
 			if completed_at is not None:
@@ -507,6 +542,11 @@ class DatabaseManager:
 						"result_summary": t.result_summary,
 						"error_message": t.error_message,
 						"retry_count": t.retry_count,
+						"agent_id": t.agent_id,
+						"agent_version": t.agent_version,
+						"agent_source": t.agent_source,
+						"agent_lifecycle": t.agent_lifecycle,
+						"execution_mode": t.execution_mode,
 						"started_at": t.started_at,
 						"completed_at": t.completed_at,
 					}

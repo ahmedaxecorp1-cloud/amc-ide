@@ -161,8 +161,53 @@ class OrchestrationTaskRow(Base):
 	result_summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 	error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 	retry_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+	agent_id: Mapped[Optional[str]] = mapped_column(String(96), nullable=True)
+	agent_version: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+	agent_source: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
+	agent_lifecycle: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
+	execution_mode: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
 	started_at: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 	completed_at: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+
+
+class RegisteredAgentRow(Base):
+	"""Persisted versioned immutable specialist definition in the SQLite Agent Registry."""
+
+	__tablename__ = "registered_agents"
+	__table_args__ = (UniqueConstraint("slug", "version", name="uq_agent_slug_version"),)
+
+	agent_id: Mapped[str] = mapped_column(String(96), primary_key=True)
+	slug: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+	version: Mapped[str] = mapped_column(String(32), nullable=False)
+	role: Mapped[str] = mapped_column(String(48), index=True, nullable=False)
+	display_name: Mapped[str] = mapped_column(String(160), nullable=False)
+	description: Mapped[str] = mapped_column(Text, nullable=False)
+	domain_tags_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+	lifecycle: Mapped[str] = mapped_column(String(24), default="builtin", nullable=False)
+	status: Mapped[str] = mapped_column(String(24), default="active", index=True, nullable=False)
+	provenance: Mapped[str] = mapped_column(String(48), default="builtin_catalog", nullable=False)
+	content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+	spec_json: Mapped[str] = mapped_column(Text, nullable=False)
+	created_by_run_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+	reuse_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+	created_at: Mapped[int] = mapped_column(Integer, default=_now_ms, nullable=False)
+	updated_at: Mapped[int] = mapped_column(Integer, default=_now_ms, nullable=False)
+
+
+class AgentValidationLogRow(Base):
+	"""Persisted validation history entry for every specialist registration attempt."""
+
+	__tablename__ = "agent_validation_logs"
+
+	id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+	agent_id: Mapped[str] = mapped_column(String(96), index=True, nullable=False)
+	slug: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+	version: Mapped[str] = mapped_column(String(32), nullable=False)
+	valid: Mapped[bool] = mapped_column(Boolean, nullable=False)
+	errors_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+	provenance: Mapped[str] = mapped_column(String(48), nullable=False)
+	run_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+	created_at: Mapped[int] = mapped_column(Integer, default=_now_ms, nullable=False)
 
 
 class AuditEventRow(Base):

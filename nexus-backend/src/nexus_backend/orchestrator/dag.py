@@ -44,6 +44,7 @@ class TaskNode(BaseModel):
 	title: str
 	objective: str
 	specialist_role: SpecialistRole
+	domain_tags: list[str] = Field(default_factory=list)
 	dependencies: list[str] = Field(default_factory=list)
 	required_capabilities: SpecialistCapabilityRequirements = Field(
 		default_factory=SpecialistCapabilityRequirements
@@ -56,6 +57,12 @@ class TaskNode(BaseModel):
 	max_retries: int = 1
 	retry_count: int = 0
 	status: TaskStatus = "pending"
+	agent_id: str | None = None
+	agent_display_name: str | None = None
+	agent_version: str | None = None
+	agent_source: Literal["reused", "created"] | None = None
+	agent_lifecycle: str | None = None
+	execution_mode: str | None = None
 	selected_model_id: str | None = None
 	routing_reason: str | None = None
 	result_summary: str | None = None

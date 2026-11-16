@@ -375,10 +375,28 @@ export class NexusChatWidget extends Disposable {
 							append(taskTop, $('span.nexus-dag-task-status', undefined, task.status));
 
 							const taskMeta = append(taskRow, $('.nexus-dag-task-meta'));
-							append(taskMeta, $('span.nexus-dag-specialist-badge', undefined, task.specialistRole));
+							const specLabel = task.agentDisplayName
+								? `${task.agentDisplayName}${task.agentVersion ? ` v${task.agentVersion}` : ''}`
+								: `${task.specialistRole}${task.agentVersion ? ` v${task.agentVersion}` : ''}`;
+							append(taskMeta, $('span.nexus-dag-specialist-badge', undefined, specLabel));
+
+							if (task.agentSource) {
+								const lifecycleSuffix = task.agentLifecycle ? ` · ${task.agentLifecycle}` : '';
+								const sourceLabel = task.agentSource === 'created'
+									? localize('nexus.plan.agentCreated', "Created{0}", lifecycleSuffix)
+									: localize('nexus.plan.agentReused', "Reused{0}", lifecycleSuffix);
+								const sourceBadge = append(taskMeta, $('span.nexus-dag-source-badge', undefined, sourceLabel));
+								sourceBadge.dataset.source = task.agentSource;
+							}
+
 							if (task.selectedModelId) {
 								append(taskMeta, $('span.nexus-model-badge', undefined, task.selectedModelId));
 							}
+
+							if (task.executionMode) {
+								append(taskMeta, $('span.nexus-dag-mode-badge', undefined, task.executionMode));
+							}
+
 							const depLabel = task.dependencies.length > 0
 								? localize('nexus.plan.dependsOn', "depends on: {0}", task.dependencies.join(', '))
 								: localize('nexus.plan.rootTask', "root task");

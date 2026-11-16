@@ -468,7 +468,9 @@
 }
 
 .nexus-plan-badge,
-.nexus-dag-specialist-badge {
+.nexus-dag-specialist-badge,
+.nexus-dag-source-badge,
+.nexus-dag-mode-badge {
 	display: inline-flex;
 	align-items: center;
 	padding: var(--vscode-spacing-sizeNone) var(--vscode-spacing-size60);
@@ -476,6 +478,21 @@
 	border: var(--vscode-strokeThickness) solid var(--vscode-widget-border);
 	font-size: var(--vscode-fontSize-label3);
 	color: var(--vscode-foreground);
+}
+
+.nexus-dag-source-badge[data-source="created"] {
+	border-color: var(--vscode-charts-green);
+	color: var(--vscode-charts-green);
+	font-weight: var(--vscode-fontWeight-semiBold);
+}
+
+.nexus-dag-source-badge[data-source="reused"] {
+	border-color: var(--vscode-editorInfo-foreground);
+	color: var(--vscode-editorInfo-foreground);
+}
+
+.nexus-dag-mode-badge {
+	color: var(--vscode-descriptionForeground);
 }
 
 .nexus-plan-status {

@@ -103,7 +103,7 @@ export class NexusMainService extends Disposable implements INexusMainService {
 		} catch (error) {
 			const safeMessage = error instanceof Error ? redactNexusSecrets(error.message) : localize('nexus.main.backendUnavailable', "Supervised Python backend unavailable.");
 			return {
-				phase: 3,
+				phase: 4,
 				state: 'error',
 				backendSupervisorConfigured: false,
 				configuredProviders: [],

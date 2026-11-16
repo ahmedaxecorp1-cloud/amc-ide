@@ -6,17 +6,21 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from ..agent_factory.factory import DynamicAgentFactory
 from ..agent_registry.contracts import (
 	AgentBlueprintCatalog,
 	ISpecialistExecutor,
-	Phase3ContractSpecialistExecutor,
 )
+from ..agent_registry.registry import AgentRegistry
 from ..context.retriever import BoundedContextRetriever
+from ..model_gateway.adapters.base import ProviderAdapter
 from ..model_gateway.router import ModelRouter
 from ..model_gateway.schemas import ModelDescriptor, ProviderId
 from ..orchestrator.dag import TaskDAG, TaskNode
 from ..orchestrator.engine import TaskOrchestrator, TaskUpdateCallback
+from ..security.auth import CredentialVault
 from ..security.policy import ExecutionBudget
+from ..specialist_runtime.runtime import SharedSpecialistRuntime
 from ..storage.database import DatabaseManager
 from .planner import InvalidPlanError, MasterPlanBuilder
 from .schemas import (
@@ -27,7 +31,7 @@ from .schemas import (
 
 
 class MasterAgent:
-	"""Central coordinator for NEXUS IDE Phase 3 planning, model routing, and stateful DAG orchestration."""
+	"""Central coordinator for NEXUS IDE Phase 3/4 planning, Dynamic Agent Factory, and DAG orchestration."""
 
 	def __init__(
 		self,
@@ -35,18 +39,38 @@ class MasterAgent:
 		db: DatabaseManager,
 		router: ModelRouter,
 		catalog: AgentBlueprintCatalog | None = None,
+		registry: AgentRegistry | None = None,
+		factory: DynamicAgentFactory | None = None,
 		executor: ISpecialistExecutor | None = None,
+		vault: CredentialVault | None = None,
+		adapters: dict[ProviderId, ProviderAdapter] | None = None,
 		default_workspace_root: Path | None = None,
 	) -> None:
 		self.db = db
 		self.router = router
 		self.catalog = catalog or AgentBlueprintCatalog()
+		self.registry = registry or AgentRegistry(self.db, self.catalog)
+		self.factory = factory or DynamicAgentFactory(
+			registry=self.registry,
+			router=self.router,
+			adapters=adapters,
+			catalog=self.catalog,
+		)
+		self.runtime = SharedSpecialistRuntime(
+			registry=self.registry,
+			db=self.db,
+			vault=vault,
+			adapters=adapters,
+			enable_live_model_calls=False,
+		)
 		self.plan_builder = MasterPlanBuilder(self.catalog)
 		self.orchestrator = TaskOrchestrator(
 			db=self.db,
 			router=self.router,
 			catalog=self.catalog,
-			executor=executor or Phase3ContractSpecialistExecutor(),
+			registry=self.registry,
+			factory=self.factory,
+			executor=executor or self.runtime,
 		)
 		self.default_workspace_root = default_workspace_root
 
@@ -282,6 +306,12 @@ class MasterAgent:
 					"specialist_role": t.specialist_role,
 					"dependencies": t.dependencies,
 					"status": t.status,
+					"agent_id": t.agent_id,
+					"agent_display_name": t.agent_display_name,
+					"agent_version": t.agent_version,
+					"agent_source": t.agent_source,
+					"agent_lifecycle": t.agent_lifecycle,
+					"execution_mode": t.execution_mode,
 					"selected_model_id": t.selected_model_id,
 					"routing_reason": t.routing_reason,
 					"requires_approval": t.requires_approval,

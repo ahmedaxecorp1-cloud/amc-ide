@@ -140,7 +140,13 @@ class TestBridgeImplementation extends Disposable implements INexusMainBridgeSer
 							title: 'Inspect project context',
 							specialistRole: 'research',
 							dependencies: [],
-							status: 'awaiting_specialist_runtime',
+							status: 'completed',
+							agentId: 'dyn_research_graphql_v1_0_0',
+							agentDisplayName: 'Codebase Researcher (Graphql)',
+							agentVersion: '1.0.0',
+							agentSource: 'created',
+							agentLifecycle: 'permanent',
+							executionMode: 'model_only_phase4',
 							selectedModelId: modelId
 						}
 					]
@@ -339,6 +345,8 @@ suite('NexusService', () => {
 		assert.strictEqual(turns[1].modelId, 'gpt-5-mini');
 		assert.strictEqual(turns[1].masterPlan?.intent, 'code_implementation');
 		assert.strictEqual(turns[1].masterPlan?.tasks.length, 1);
+		assert.strictEqual(turns[1].masterPlan?.tasks[0].agentSource, 'created');
+		assert.strictEqual(turns[1].masterPlan?.tasks[0].agentVersion, '1.0.0');
 		assert.strictEqual(turns[1].content, 'Hello from NEXUS.');
 		assert.strictEqual(turns[1].thinking, 'Analyzing code... ');
 		assert.strictEqual(turns[1].toolCalls?.length, 1);
