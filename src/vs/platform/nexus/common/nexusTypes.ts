@@ -23,7 +23,7 @@ export const NEXUS_PROVIDERS: readonly INexusProviderDescriptor[] = [
 		vendor: 'OpenAI',
 		apiKeyEnvHint: 'OPENAI_API_KEY',
 		authMechanismLabel: localize('nexus.auth.officialApiKey', "Official API Key"),
-		routingPolicySummary: localize('nexus.routing.autoPhase23', "Master Agent selects model automatically (Phase 2/3)")
+		routingPolicySummary: localize('nexus.routing.autoGatewayOpenAI', "Gateway selects eligible OpenAI model automatically")
 	},
 	{
 		id: 'anthropic',
@@ -31,7 +31,7 @@ export const NEXUS_PROVIDERS: readonly INexusProviderDescriptor[] = [
 		vendor: 'Anthropic',
 		apiKeyEnvHint: 'ANTHROPIC_API_KEY',
 		authMechanismLabel: localize('nexus.auth.officialApiKey', "Official API Key"),
-		routingPolicySummary: localize('nexus.routing.autoPhase23', "Master Agent selects model automatically (Phase 2/3)")
+		routingPolicySummary: localize('nexus.routing.autoGatewayAnthropic', "Gateway selects eligible Anthropic Claude model automatically")
 	},
 	{
 		id: 'gemini',
@@ -39,7 +39,7 @@ export const NEXUS_PROVIDERS: readonly INexusProviderDescriptor[] = [
 		vendor: 'Google',
 		apiKeyEnvHint: 'GEMINI_API_KEY',
 		authMechanismLabel: localize('nexus.auth.officialApiKey', "Official API Key"),
-		routingPolicySummary: localize('nexus.routing.autoPhase23', "Master Agent selects model automatically (Phase 2/3)")
+		routingPolicySummary: localize('nexus.routing.autoGatewayGemini', "Gateway selects eligible Google Gemini model automatically")
 	}
 ];
 
@@ -52,9 +52,9 @@ export function getNexusProviderDescriptor(providerId: NexusProviderId): INexusP
 	return found ?? NEXUS_PROVIDERS[0];
 }
 
-export type NexusBackendConnectionState = 'unconfigured_phase_1' | 'starting' | 'connected' | 'degraded' | 'error';
+export type NexusBackendConnectionState = 'starting' | 'connected' | 'degraded' | 'error';
 
-export type NexusExecutionStageStatus = 'completed' | 'blocked' | 'pending' | 'failed';
+export type NexusExecutionStageStatus = 'completed' | 'running' | 'blocked' | 'pending' | 'failed' | 'canceled';
 
 export interface INexusExecutionTraceStep {
 	readonly id: string;
@@ -63,39 +63,167 @@ export interface INexusExecutionTraceStep {
 	readonly detail: string;
 }
 
-export type NexusTurnRole = 'user' | 'diagnostic';
+export type NexusMetadataProvenance = 'live_api' | 'verified_overlay' | 'unknown';
+export type NexusCostProvenance = 'verified_pricing' | 'unknown';
+
+export interface INexusModelSummary {
+	readonly modelId: string;
+	readonly displayName: string;
+	readonly contextWindow: number | null;
+	readonly supportsTools: boolean | null;
+	readonly supportsStructuredOutput: boolean | null;
+	readonly supportsReasoning: boolean | null;
+	readonly supportsVision: boolean | null;
+	readonly metadataProvenance: NexusMetadataProvenance;
+}
+
+export interface INexusProviderConnectionStatus {
+	readonly providerId: NexusProviderId;
+	readonly connected: boolean;
+	readonly validated: boolean;
+	readonly maskedHint: string | null;
+	readonly discoveredModelCount: number;
+	readonly models: readonly INexusModelSummary[];
+	readonly lastValidatedAt: number | null;
+	readonly lastError: string | null;
+}
+
+export interface INexusUsageMetrics {
+	readonly modelId: string;
+	readonly inputTokens: number;
+	readonly outputTokens: number;
+	readonly cachedInputTokens: number;
+	readonly reasoningTokens: number;
+	readonly totalTokens: number;
+	readonly estimatedCostUsd: number | null;
+	readonly costProvenance: NexusCostProvenance;
+	readonly latencyMs: number;
+}
+
+export interface INexusSessionUsageSummary {
+	readonly totalRequests: number;
+	readonly totalInputTokens: number;
+	readonly totalOutputTokens: number;
+	readonly totalTokens: number;
+	readonly totalEstimatedCostUsd: number;
+	readonly hasUnpricedCalls: boolean;
+}
+
+export interface INexusToolCallItem {
+	readonly callId: string;
+	readonly name: string;
+	readonly argumentsJson: string;
+	readonly opaqueThoughtSignature?: string | null;
+}
+
+export interface INexusChatHistoryItem {
+	readonly role: 'system' | 'user' | 'assistant' | 'tool';
+	readonly content: string;
+	readonly toolCalls?: readonly INexusToolCallItem[];
+	readonly toolCallId?: string;
+	readonly toolName?: string;
+	readonly opaqueState?: Readonly<Record<string, unknown>>;
+}
+
+export type NexusTurnRole = 'user' | 'assistant' | 'diagnostic';
 
 export interface INexusTurn {
 	readonly id: string;
+	readonly requestId?: string;
 	readonly role: NexusTurnRole;
 	readonly providerId: NexusProviderId;
+	readonly modelId?: string;
 	readonly timestamp: number;
 	readonly content: string;
+	readonly thinking?: string;
+	readonly toolCalls?: readonly INexusToolCallItem[];
+	readonly structuredOutputJson?: string;
+	readonly usage?: INexusUsageMetrics;
+	readonly opaqueState?: Readonly<Record<string, unknown>>;
 	readonly status?: NexusExecutionStageStatus;
 	readonly summary?: string;
+	readonly errorCode?: string;
+	readonly retryable?: boolean;
 	readonly trace?: readonly INexusExecutionTraceStep[];
 }
 
 export interface INexusBackendHealth {
-	readonly phase: 1;
+	readonly phase: 2;
 	readonly state: NexusBackendConnectionState;
 	readonly backendSupervisorConfigured: boolean;
 	readonly configuredProviders: readonly NexusProviderId[];
+	readonly providers: readonly INexusProviderConnectionStatus[];
+	readonly sessionUsage: INexusSessionUsageSummary;
 	readonly electronSecurityPreserved: boolean;
 	readonly message: string;
 	readonly checkedAt: number;
 }
 
-export interface INexusEvaluatePhase1RequestArgs {
+export type NexusStreamEventType =
+	| 'routing'
+	| 'trace_step'
+	| 'thinking_delta'
+	| 'text_delta'
+	| 'tool_call'
+	| 'structured_output'
+	| 'usage'
+	| 'done'
+	| 'canceled'
+	| 'error';
+
+export interface INexusStreamEvent {
+	readonly type: NexusStreamEventType;
+	readonly requestId: string;
+	readonly sessionId: string;
 	readonly providerId: NexusProviderId;
-	readonly promptLength: number;
+	readonly modelId?: string;
+	readonly delta?: string;
+	readonly stepId?: string;
+	readonly stepLabel?: string;
+	readonly stepStatus?: NexusExecutionStageStatus;
+	readonly stepDetail?: string;
+	readonly toolCall?: INexusToolCallItem;
+	readonly structuredOutputJson?: string;
+	readonly usage?: INexusUsageMetrics;
+	readonly errorCode?: string;
+	readonly errorMessage?: string;
+	readonly retryable?: boolean;
+	readonly opaqueState?: Readonly<Record<string, unknown>>;
 }
 
-export interface INexusPhase1EvaluationResult {
+export interface INexusConnectProviderArgs {
 	readonly providerId: NexusProviderId;
-	readonly blocked: true;
-	readonly summary: string;
-	readonly message: string;
-	readonly trace: readonly INexusExecutionTraceStep[];
-	readonly health: INexusBackendHealth;
+	readonly apiKey: string;
+}
+
+export interface INexusStartChatStreamArgs {
+	readonly requestId: string;
+	readonly sessionId: string;
+	readonly providerId: NexusProviderId;
+	readonly prompt: string;
+	readonly history: readonly INexusChatHistoryItem[];
+}
+
+export function createEmptySessionUsage(): INexusSessionUsageSummary {
+	return {
+		totalRequests: 0,
+		totalInputTokens: 0,
+		totalOutputTokens: 0,
+		totalTokens: 0,
+		totalEstimatedCostUsd: 0,
+		hasUnpricedCalls: false
+	};
+}
+
+export function createDisconnectedProviderStatuses(): readonly INexusProviderConnectionStatus[] {
+	return NEXUS_PROVIDERS.map(provider => ({
+		providerId: provider.id,
+		connected: false,
+		validated: false,
+		maskedHint: null,
+		discoveredModelCount: 0,
+		models: [],
+		lastValidatedAt: null,
+		lastError: null
+	}));
 }

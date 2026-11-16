@@ -29,9 +29,10 @@ import {
 	NEXUS_BACKEND_STATE_CONTEXT,
 	NEXUS_CHAT_VIEW_ID,
 	NEXUS_HAS_TURNS_CONTEXT,
+	NEXUS_IS_STREAMING_CONTEXT,
 	NEXUS_VIEW_CONTAINER_ID
 } from './nexusContextKeys.js';
-import { nexusClearIcon, nexusViewIcon } from './nexusIcons.js';
+import { nexusClearIcon, nexusSettingsIcon, nexusStopIcon, nexusViewIcon } from './nexusIcons.js';
 
 const NEXUS_INITIAL_VIEW_OPENED_STORAGE_KEY = 'nexus.phase1.initialViewOpened';
 
@@ -92,10 +93,12 @@ class NexusWorkbenchContribution extends Disposable implements IWorkbenchContrib
 		const activeProviderKey = NEXUS_ACTIVE_PROVIDER_CONTEXT.bindTo(contextKeyService);
 		const backendStateKey = NEXUS_BACKEND_STATE_CONTEXT.bindTo(contextKeyService);
 		const hasTurnsKey = NEXUS_HAS_TURNS_CONTEXT.bindTo(contextKeyService);
+		const isStreamingKey = NEXUS_IS_STREAMING_CONTEXT.bindTo(contextKeyService);
 
 		activeProviderKey.set(this.nexusService.getActiveProvider());
 		backendStateKey.set(this.nexusService.getBackendHealth().state);
 		hasTurnsKey.set(this.nexusService.getTurns().length > 0);
+		isStreamingKey.set(this.nexusService.isStreaming());
 
 		this._register(this.nexusService.onDidChangeActiveProvider(providerId => {
 			activeProviderKey.set(providerId);
@@ -104,10 +107,16 @@ class NexusWorkbenchContribution extends Disposable implements IWorkbenchContrib
 
 		this._register(this.nexusService.onDidChangeBackendHealth(health => {
 			backendStateKey.set(health.state);
+			this.updateStatusBarEntry();
 		}));
 
 		this._register(this.nexusService.onDidChangeTurns(turns => {
 			hasTurnsKey.set(turns.length > 0);
+		}));
+
+		this._register(this.nexusService.onDidChangeStreamingState(streaming => {
+			isStreamingKey.set(streaming);
+			this.updateStatusBarEntry();
 		}));
 
 		this.updateStatusBarEntry();
@@ -120,12 +129,34 @@ class NexusWorkbenchContribution extends Disposable implements IWorkbenchContrib
 	}
 
 	private updateStatusBarEntry(): void {
-		const providerLabel = getNexusProviderDescriptor(this.nexusService.getActiveProvider()).label;
+		const activeId = this.nexusService.getActiveProvider();
+		const providerLabel = getNexusProviderDescriptor(activeId).label;
+		const health = this.nexusService.getBackendHealth();
+		const providerStatus = this.nexusService.getProviderStatus(activeId);
+		const streaming = this.nexusService.isStreaming();
+
+		let text: string;
+		let detail: string;
+		if (streaming) {
+			text = `$(sync~spin) NEXUS: ${providerLabel} (Streaming)`;
+			detail = localize('nexus.status.streamingDetail', "Streaming response from {0}", providerLabel);
+		} else if (health.state === 'error' || health.state === 'starting') {
+			const stateLabel = health.state === 'starting' ? 'Starting' : 'Backend Error';
+			text = `$(warning) NEXUS: ${providerLabel} (${stateLabel})`;
+			detail = health.message;
+		} else if (providerStatus.connected && providerStatus.validated) {
+			text = `$(sparkle) NEXUS: ${providerLabel} (${providerStatus.discoveredModelCount} models)`;
+			detail = localize('nexus.status.connectedDetail', "{0} connected ({1})", providerLabel, providerStatus.maskedHint ?? 'API key');
+		} else {
+			text = `$(key) NEXUS: ${providerLabel} (Key Required)`;
+			detail = localize('nexus.status.keyRequiredDetail', "Configure an official API key for {0}", providerLabel);
+		}
+
 		const entry = {
 			name: localize('nexus.statusBarName', "NEXUS AI Status"),
-			text: `$(sparkle) NEXUS: ${providerLabel} (Phase 1)`,
-			ariaLabel: localize('nexus.statusBarAria', "NEXUS Assistant active provider {0}, Phase 1 Standby", providerLabel),
-			tooltip: localize('nexus.statusBarTooltip', "NEXUS AI Assistant ({0}) — Official API Keys and Model Gateway arrive in Phase 2", providerLabel),
+			text,
+			ariaLabel: `${providerLabel} — ${detail}`,
+			tooltip: `${detail} · ${health.message}`,
 			command: 'nexus.focusChat'
 		};
 
@@ -180,19 +211,68 @@ registerAction2(class extends Action2 {
 		const quickInputService = accessor.get(IQuickInputService);
 		const activeId = nexusService.getActiveProvider();
 
-		const items: INexusProviderPickItem[] = nexusService.getProviders().map(provider => ({
-			providerId: provider.id,
-			label: provider.label,
-			description: provider.id === activeId ? localize('nexus.provider.activeTag', "Active · {0}", provider.authMechanismLabel) : provider.authMechanismLabel,
-			detail: provider.routingPolicySummary
-		}));
+		const items: INexusProviderPickItem[] = nexusService.getProviders().map(provider => {
+			const status = nexusService.getProviderStatus(provider.id);
+			const stateSuffix = status.connected ? localize('nexus.pick.connected', "{0} models", status.discoveredModelCount) : localize('nexus.pick.notConnected', "Key required");
+			return {
+				providerId: provider.id,
+				label: provider.label,
+				description: provider.id === activeId
+					? localize('nexus.provider.activeTag', "Active · {0}", stateSuffix)
+					: stateSuffix,
+				detail: provider.routingPolicySummary
+			};
+		});
 
 		const picked = await quickInputService.pick(items, {
-			placeHolder: localize('nexus.selectProvider.placeholder', "Select an official AI provider (Model chosen by Master Agent in Phase 2/3)")
+			placeHolder: localize('nexus.selectProvider.placeholder', "Select an official AI provider (Gateway chooses eligible model automatically)")
 		});
 		if (picked) {
 			nexusService.setActiveProvider(picked.providerId);
 		}
+	}
+});
+
+registerAction2(class extends Action2 {
+	constructor() {
+		super({
+			id: 'nexus.openProviderSettings',
+			title: localize2('nexus.openProviderSettings', "Configure AI Provider API Keys"),
+			category: NEXUS_CATEGORY,
+			icon: nexusSettingsIcon,
+			f1: true,
+			menu: [{
+				id: MenuId.ViewTitle,
+				when: ContextKeyExpr.equals('view', NEXUS_CHAT_VIEW_ID),
+				group: 'navigation',
+				order: 2
+			}]
+		});
+	}
+
+	async run(accessor: ServicesAccessor): Promise<void> {
+		const viewsService = accessor.get(IViewsService);
+		const nexusService = accessor.get(INexusService);
+		await viewsService.openView(NEXUS_CHAT_VIEW_ID, true);
+		nexusService.openProviderSettings(nexusService.getActiveProvider());
+	}
+});
+
+registerAction2(class extends Action2 {
+	constructor() {
+		super({
+			id: 'nexus.cancelRequest',
+			title: localize2('nexus.cancelRequest', "Cancel Active NEXUS Request"),
+			category: NEXUS_CATEGORY,
+			icon: nexusStopIcon,
+			precondition: NEXUS_IS_STREAMING_CONTEXT,
+			f1: true
+		});
+	}
+
+	async run(accessor: ServicesAccessor): Promise<void> {
+		const nexusService = accessor.get(INexusService);
+		await nexusService.cancelActiveRequest();
 	}
 });
 

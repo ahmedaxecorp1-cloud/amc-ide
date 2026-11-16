@@ -1,0 +1,119 @@
+"""SQLAlchemy ORM models storing non-secret NEXUS provider, model, session, and usage state."""
+
+from __future__ import annotations
+
+import time
+from typing import Optional
+
+from sqlalchemy import Boolean, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy.ext.asyncio import AsyncAttrs
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+def _now_ms() -> int:
+	return int(time.time() * 1000)
+
+
+class Base(AsyncAttrs, DeclarativeBase):
+	"""Base class for all NEXUS SQLite ORM models."""
+
+
+class ProviderStateRow(Base):
+	"""Tracks non-secret provider connection state (raw API keys are never persisted here)."""
+
+	__tablename__ = "provider_states"
+
+	provider_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+	connected: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+	validated: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+	masked_hint: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+	last_validated_at: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+	last_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+	rate_limit_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+
+class DiscoveredModelRow(Base):
+	"""Stores discovered provider models and verified capability/pricing metadata."""
+
+	__tablename__ = "discovered_models"
+	__table_args__ = (UniqueConstraint("provider_id", "model_id", name="uq_provider_model"),)
+
+	id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+	provider_id: Mapped[str] = mapped_column(String(32), index=True, nullable=False)
+	model_id: Mapped[str] = mapped_column(String(128), nullable=False)
+	display_name: Mapped[str] = mapped_column(String(160), nullable=False)
+	context_window: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+	max_output_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+	supports_streaming: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+	supports_tools: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+	supports_structured_output: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+	supports_reasoning: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+	supports_vision: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+	supports_image_generation: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+	input_cost_per_1m: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+	output_cost_per_1m: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+	cached_input_cost_per_1m: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+	metadata_provenance: Mapped[str] = mapped_column(String(32), default="unknown", nullable=False)
+	discovered_at: Mapped[int] = mapped_column(Integer, default=_now_ms, nullable=False)
+
+
+class ChatSessionRow(Base):
+	"""Persisted chat session metadata."""
+
+	__tablename__ = "chat_sessions"
+
+	session_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+	active_provider: Mapped[str] = mapped_column(String(32), default="openai", nullable=False)
+	created_at: Mapped[int] = mapped_column(Integer, default=_now_ms, nullable=False)
+	updated_at: Mapped[int] = mapped_column(Integer, default=_now_ms, nullable=False)
+
+
+class ChatTurnRow(Base):
+	"""Persisted conversation turns with auto-routed model metadata and opaque continuation state."""
+
+	__tablename__ = "chat_turns"
+
+	turn_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+	session_id: Mapped[str] = mapped_column(
+		String(64),
+		ForeignKey("chat_sessions.session_id", ondelete="CASCADE"),
+		index=True,
+		nullable=False,
+	)
+	role: Mapped[str] = mapped_column(String(24), nullable=False)
+	provider_id: Mapped[str] = mapped_column(String(32), nullable=False)
+	model_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+	content: Mapped[str] = mapped_column(Text, default="", nullable=False)
+	thinking_summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+	tool_calls_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+	structured_output_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+	opaque_state_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+	status: Mapped[str] = mapped_column(String(24), default="completed", nullable=False)
+	trace_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+	created_at: Mapped[int] = mapped_column(Integer, default=_now_ms, nullable=False)
+
+
+class UsageRecordRow(Base):
+	"""Token usage and estimated API cost records per inference request."""
+
+	__tablename__ = "usage_records"
+
+	id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+	session_id: Mapped[str] = mapped_column(
+		String(64),
+		ForeignKey("chat_sessions.session_id", ondelete="CASCADE"),
+		index=True,
+		nullable=False,
+	)
+	turn_id: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+	provider_id: Mapped[str] = mapped_column(String(32), nullable=False)
+	model_id: Mapped[str] = mapped_column(String(128), nullable=False)
+	input_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+	output_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+	cached_input_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+	reasoning_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+	total_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+	estimated_cost_usd: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+	cost_provenance: Mapped[str] = mapped_column(String(32), default="unknown", nullable=False)
+	latency_ms: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+	created_at: Mapped[int] = mapped_column(Integer, default=_now_ms, nullable=False)

@@ -59,3 +59,9 @@ dist
 .v[0-9]*/
 # Local agent validation evidence
 .agent-validation/
+# Python backend artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+nexus-backend/.venv/

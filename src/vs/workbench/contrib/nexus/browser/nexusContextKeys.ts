@@ -17,7 +17,7 @@ export const NEXUS_ACTIVE_PROVIDER_CONTEXT = new RawContextKey<string>(
 
 export const NEXUS_BACKEND_STATE_CONTEXT = new RawContextKey<string>(
 	'nexus.backendState',
-	'unconfigured_phase_1',
+	'starting',
 	localize('nexus.backendStateContext', "Current connection state of the NEXUS backend supervisor.")
 );
 
@@ -25,4 +25,10 @@ export const NEXUS_HAS_TURNS_CONTEXT = new RawContextKey<boolean>(
 	'nexus.hasTurns',
 	false,
 	localize('nexus.hasTurnsContext', "Whether the active NEXUS session contains conversation turns.")
+);
+
+export const NEXUS_IS_STREAMING_CONTEXT = new RawContextKey<boolean>(
+	'nexus.isStreaming',
+	false,
+	localize('nexus.isStreamingContext', "Whether NEXUS is actively streaming a response.")
 );

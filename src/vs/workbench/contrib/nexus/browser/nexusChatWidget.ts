@@ -13,20 +13,26 @@ import { ThemeIcon } from '../../../../base/common/themables.js';
 import { localize } from '../../../../nls.js';
 import { INexusService } from '../../../../platform/nexus/common/nexusService.js';
 import { getNexusProviderDescriptor, INexusBackendHealth, INexusTurn, isNexusProviderId } from '../../../../platform/nexus/common/nexusTypes.js';
-import { nexusClearIcon, nexusSendIcon, nexusViewIcon } from './nexusIcons.js';
+import { nexusClearIcon, nexusSendIcon, nexusSettingsIcon, nexusStopIcon, nexusViewIcon } from './nexusIcons.js';
+import { NexusProviderSettingsWidget } from './nexusProviderSettingsWidget.js';
 import { NexusTraceWidget } from './nexusTraceWidget.js';
 
 export class NexusChatWidget extends Disposable {
 
 	private readonly rootElement: HTMLElement;
 	private readonly statusPillEl: HTMLElement;
+	private readonly settingsToggleBtn: HTMLButtonElement;
 	private readonly providerSelectEl: HTMLSelectElement;
 	private readonly routingNoteEl: HTMLElement;
+	private readonly settingsWidget: NexusProviderSettingsWidget;
 	private readonly streamElement: HTMLElement;
 	private readonly composerInputEl: HTMLTextAreaElement;
+	private readonly composerHintEl: HTMLElement;
 	private readonly clearButtonEl: HTMLButtonElement;
+	private readonly stopButtonEl: HTMLButtonElement;
 	private readonly sendButtonEl: HTMLButtonElement;
-	private readonly traceDisposables = this._register(new DisposableStore());
+	private readonly turnDisposables = this._register(new DisposableStore());
+	private readonly expandedTraceTurnIds = new Set<string>();
 	private submitting = false;
 
 	constructor(
@@ -44,7 +50,16 @@ export class NexusChatWidget extends Disposable {
 		logoEl.className = ThemeIcon.asClassName(nexusViewIcon);
 		append(identity, $('h2.nexus-header-title', undefined, localize('nexus.chat.title', "NEXUS Assistant")));
 
-		this.statusPillEl = append(headerTop, $('span.nexus-status-pill'));
+		const headerControls = append(headerTop, $('.nexus-header-controls'));
+		this.statusPillEl = append(headerControls, $('span.nexus-status-pill'));
+		this.settingsToggleBtn = append(headerControls, $('button.nexus-settings-toggle', {
+			type: 'button',
+			'aria-expanded': 'false',
+			title: localize('nexus.chat.apiKeysTitle', "Configure Official AI Provider API Keys")
+		})) as HTMLButtonElement;
+		const keyIconEl = append(this.settingsToggleBtn, $('span'));
+		keyIconEl.className = ThemeIcon.asClassName(nexusSettingsIcon);
+		append(this.settingsToggleBtn, $('span', undefined, localize('nexus.chat.apiKeysButton', "API Keys")));
 
 		const providerRow = append(header, $('.nexus-provider-row'));
 		const selectId = 'nexus-provider-select-input';
@@ -60,6 +75,15 @@ export class NexusChatWidget extends Disposable {
 
 		this.routingNoteEl = append(header, $('.nexus-routing-note'));
 
+		this.settingsWidget = this._register(new NexusProviderSettingsWidget(
+			this.rootElement,
+			this.nexusService,
+			expanded => {
+				this.settingsToggleBtn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+				this.settingsToggleBtn.classList.toggle('is-active', expanded);
+			}
+		));
+
 		this.streamElement = append(this.rootElement, $('.nexus-chat-stream', {
 			role: 'log',
 			'aria-live': 'polite'
@@ -68,11 +92,11 @@ export class NexusChatWidget extends Disposable {
 		const composer = append(this.rootElement, $('.nexus-chat-composer'));
 		this.composerInputEl = append(composer, $('textarea.nexus-composer-input', {
 			rows: '3',
-			placeholder: localize('nexus.chat.inputPlaceholder', "Ask NEXUS (Phase 1 runs local diagnostic verification without simulated AI output)...")
+			placeholder: localize('nexus.chat.inputPlaceholder', "Ask NEXUS (Gateway selects eligible model automatically)...")
 		})) as HTMLTextAreaElement;
 
 		const footer = append(composer, $('.nexus-composer-footer'));
-		append(footer, $('.nexus-composer-hint', undefined, localize('nexus.chat.hint', "Enter to verify · Shift+Enter newline · Official API Keys in Phase 2")));
+		this.composerHintEl = append(footer, $('.nexus-composer-hint'));
 
 		const actions = append(footer, $('.nexus-composer-actions'));
 		this.clearButtonEl = append(actions, $('button.nexus-clear-button', {
@@ -82,6 +106,14 @@ export class NexusChatWidget extends Disposable {
 		const clearIconEl = append(this.clearButtonEl, $('span'));
 		clearIconEl.className = ThemeIcon.asClassName(nexusClearIcon);
 		append(this.clearButtonEl, $('span', undefined, localize('nexus.chat.clear', "Clear")));
+
+		this.stopButtonEl = append(actions, $('button.nexus-stop-button', {
+			type: 'button',
+			title: localize('nexus.chat.stopTitle', "Cancel Active Stream")
+		})) as HTMLButtonElement;
+		const stopIconEl = append(this.stopButtonEl, $('span'));
+		stopIconEl.className = ThemeIcon.asClassName(nexusStopIcon);
+		append(this.stopButtonEl, $('span', undefined, localize('nexus.chat.stop', "Stop")));
 
 		this.sendButtonEl = append(actions, $('button.nexus-send-button', {
 			type: 'button',
@@ -94,10 +126,15 @@ export class NexusChatWidget extends Disposable {
 		this.registerEvents();
 		this.syncProviderState();
 		this.syncHealthState(this.nexusService.getBackendHealth());
+		this.syncStreamingControls(this.nexusService.isStreaming());
 		this.renderTurns(this.nexusService.getTurns());
 	}
 
 	private registerEvents(): void {
+		this._register(addDisposableListener(this.settingsToggleBtn, EventType.CLICK, () => {
+			this.settingsWidget.setExpanded(!this.settingsWidget.isExpanded(), this.nexusService.getActiveProvider());
+		}));
+
 		this._register(addDisposableListener(this.providerSelectEl, EventType.CHANGE, () => {
 			if (isNexusProviderId(this.providerSelectEl.value)) {
 				this.nexusService.setActiveProvider(this.providerSelectEl.value);
@@ -108,7 +145,12 @@ export class NexusChatWidget extends Disposable {
 			void this.handleSubmit();
 		}));
 
+		this._register(addDisposableListener(this.stopButtonEl, EventType.CLICK, () => {
+			void this.nexusService.cancelActiveRequest();
+		}));
+
 		this._register(addDisposableListener(this.clearButtonEl, EventType.CLICK, () => {
+			this.expandedTraceTurnIds.clear();
 			this.nexusService.clearSession();
 		}));
 
@@ -131,16 +173,31 @@ export class NexusChatWidget extends Disposable {
 		}));
 
 		this._register(this.nexusService.onDidChangeTurns(turns => {
+			if (turns.length === 0) {
+				this.expandedTraceTurnIds.clear();
+			}
 			this.renderTurns(turns);
 		}));
 
 		this._register(this.nexusService.onDidChangeBackendHealth(health => {
 			this.syncHealthState(health);
+			this.syncProviderState();
+			if (this.nexusService.getTurns().length === 0) {
+				this.renderTurns(this.nexusService.getTurns());
+			}
+		}));
+
+		this._register(this.nexusService.onDidChangeStreamingState(streaming => {
+			this.syncStreamingControls(streaming);
+		}));
+
+		this._register(this.nexusService.onDidRequestOpenSettings(providerId => {
+			this.settingsWidget.setExpanded(true, providerId ?? this.nexusService.getActiveProvider());
 		}));
 	}
 
 	private async handleSubmit(): Promise<void> {
-		if (this.submitting) {
+		if (this.submitting || this.nexusService.isStreaming()) {
 			return;
 		}
 		const text = this.composerInputEl.value;
@@ -155,18 +212,41 @@ export class NexusChatWidget extends Disposable {
 			await this.nexusService.submitRequest(text);
 		} finally {
 			this.submitting = false;
-			this.sendButtonEl.disabled = false;
+			this.syncStreamingControls(this.nexusService.isStreaming());
 		}
+	}
+
+	private syncStreamingControls(streaming: boolean): void {
+		this.stopButtonEl.hidden = !streaming;
+		this.sendButtonEl.disabled = streaming || this.submitting;
 	}
 
 	private syncProviderState(): void {
 		const activeId = this.nexusService.getActiveProvider();
 		const descriptor = getNexusProviderDescriptor(activeId);
+		const status = this.nexusService.getProviderStatus(activeId);
 		this.providerSelectEl.value = activeId;
-		this.routingNoteEl.textContent = `${descriptor.authMechanismLabel} (${descriptor.apiKeyEnvHint}) · ${descriptor.routingPolicySummary}`;
+
+		if (status.connected && status.validated) {
+			this.routingNoteEl.textContent = localize(
+				'nexus.routing.connectedSummary',
+				"Connected ({0}) · {1} models discovered · Auto model routing",
+				status.maskedHint ?? descriptor.authMechanismLabel,
+				status.discoveredModelCount
+			);
+		} else {
+			this.routingNoteEl.textContent = localize(
+				'nexus.routing.unconfiguredSummary',
+				"{0} ({1}) · Key not connected · {2}",
+				descriptor.authMechanismLabel,
+				descriptor.apiKeyEnvHint,
+				descriptor.routingPolicySummary
+			);
+		}
 	}
 
 	private syncHealthState(health: INexusBackendHealth): void {
+		this.statusPillEl.dataset.state = health.state;
 		switch (health.state) {
 			case 'connected':
 				this.statusPillEl.textContent = localize('nexus.status.connected', "Backend Connected");
@@ -178,35 +258,70 @@ export class NexusChatWidget extends Disposable {
 				this.statusPillEl.textContent = localize('nexus.status.degraded', "Backend Degraded");
 				break;
 			case 'error':
-				this.statusPillEl.textContent = localize('nexus.status.error', "Bridge Error");
-				break;
-			case 'unconfigured_phase_1':
 			default:
-				this.statusPillEl.textContent = localize('nexus.status.phase1', "Phase 1 · Standby");
+				this.statusPillEl.textContent = localize('nexus.status.error', "Backend Error");
 				break;
+		}
+
+		const usage = health.sessionUsage;
+		if (usage.totalRequests > 0) {
+			const costText = usage.hasUnpricedCalls
+				? localize('nexus.usage.costMixed', "~${0} (+unpriced)", usage.totalEstimatedCostUsd.toFixed(4))
+				: `~$${usage.totalEstimatedCostUsd.toFixed(4)}`;
+			this.composerHintEl.textContent = localize(
+				'nexus.chat.sessionUsageHint',
+				"Session: {0} tok · {1} ({2} reqs)",
+				usage.totalTokens,
+				costText,
+				usage.totalRequests
+			);
+		} else {
+			this.composerHintEl.textContent = localize(
+				'nexus.chat.hint',
+				"Enter to send · Shift+Enter newline · Official API Keys via safeStorage"
+			);
 		}
 	}
 
 	private renderTurns(turns: readonly INexusTurn[]): void {
-		this.traceDisposables.clear();
+		this.turnDisposables.clear();
 		clearNode(this.streamElement);
 
 		this.clearButtonEl.hidden = turns.length === 0;
 
 		if (turns.length === 0) {
-			const activeDescriptor = getNexusProviderDescriptor(this.nexusService.getActiveProvider());
+			const activeId = this.nexusService.getActiveProvider();
+			const activeDescriptor = getNexusProviderDescriptor(activeId);
+			const activeStatus = this.nexusService.getProviderStatus(activeId);
 			const emptyCard = append(this.streamElement, $('.nexus-empty-state'));
-			append(emptyCard, $('h3.nexus-empty-title', undefined, localize('nexus.empty.title', "NEXUS Desktop Foundation Active")));
-			append(emptyCard, $('p.nexus-empty-description', undefined, localize(
-				'nexus.empty.desc',
-				"Active Provider: {0}. Live Model Gateway authentication, automatic Master Agent model selection, and the Python/FastAPI supervisor arrive in Phase 2.",
-				activeDescriptor.label
-			)));
+
+			append(emptyCard, $('h3.nexus-empty-title', undefined, localize('nexus.empty.title', "NEXUS Model Gateway Ready")));
+			append(emptyCard, $('p.nexus-empty-description', undefined, activeStatus.connected
+				? localize(
+					'nexus.empty.descConnected',
+					"Active Provider: {0} ({1} models discovered). Send a prompt and NEXUS selects the eligible model automatically.",
+					activeDescriptor.label,
+					activeStatus.discoveredModelCount
+				)
+				: localize(
+					'nexus.empty.descDisconnected',
+					"Active Provider: {0}. Connect an official API key in Provider Settings to stream live responses.",
+					activeDescriptor.label
+				)));
+
+			if (!activeStatus.connected) {
+				const ctaBtn = append(emptyCard, $('button.nexus-configure-cta', {
+					type: 'button'
+				}, localize('nexus.empty.configureCta', "Configure {0} API Key", activeDescriptor.label))) as HTMLButtonElement;
+				this.turnDisposables.add(addDisposableListener(ctaBtn, EventType.CLICK, () => {
+					this.settingsWidget.setExpanded(true, activeId);
+				}));
+			}
 
 			const facts = append(emptyCard, $('.nexus-empty-facts'));
-			this.appendFact(facts, Codicon.shield, localize('nexus.empty.factSecurity', "Electron sandbox, contextIsolation, and validated IPC active"));
+			this.appendFact(facts, Codicon.shield, localize('nexus.empty.factSecurity', "Keys encrypted with OS safeStorage (DPAPI); zero secrets in renderer or SQLite"));
 			this.appendFact(facts, Codicon.key, localize('nexus.empty.factProviders', "Official API keys only: OpenAI, Anthropic Claude, Google Gemini"));
-			this.appendFact(facts, Codicon.pulse, localize('nexus.empty.factTruthful', "Phase 1 reports honest Blocked diagnostics instead of mock replies"));
+			this.appendFact(facts, Codicon.pulse, localize('nexus.empty.factRouting', "Capability-aware automatic model routing with live streaming & cancellation"));
 			return;
 		}
 
@@ -215,8 +330,82 @@ export class NexusChatWidget extends Disposable {
 			if (turn.role === 'user') {
 				const userCard = append(this.streamElement, $('.nexus-turn.nexus-turn-user'));
 				const meta = append(userCard, $('.nexus-turn-meta'));
-				append(meta, $('span', undefined, localize('nexus.turn.userHeader', "Request · {0}", providerLabel)));
+				append(meta, $('span', undefined, localize('nexus.turn.userHeader', "You · {0}", providerLabel)));
 				append(userCard, $('p.nexus-turn-content', undefined, turn.content));
+			} else if (turn.role === 'assistant') {
+				const status = turn.status ?? 'completed';
+				const assistantCard = append(this.streamElement, $('.nexus-turn.nexus-turn-assistant'));
+				assistantCard.dataset.status = status;
+
+				const meta = append(assistantCard, $('.nexus-turn-meta'));
+				const leftMeta = append(meta, $('.nexus-turn-meta-left'));
+				append(leftMeta, $('span.nexus-turn-provider-tag', undefined, providerLabel));
+				if (turn.modelId) {
+					append(leftMeta, $('span.nexus-model-badge', undefined, turn.modelId));
+				}
+
+				if (status === 'running') {
+					append(meta, $('span.nexus-turn-state.is-streaming', undefined, localize('nexus.turn.streamingState', "Streaming...")));
+				} else if (status === 'canceled') {
+					append(meta, $('span.nexus-turn-state.is-canceled', undefined, localize('nexus.turn.canceledState', "Canceled")));
+				}
+
+				if (turn.thinking) {
+					const thinkingDetails = append(assistantCard, $('details.nexus-thinking-details'));
+					append(thinkingDetails, $('summary.nexus-thinking-summary', undefined, localize('nexus.turn.thinkingSummary', "Reasoning Summary")));
+					append(thinkingDetails, $('.nexus-thinking-body', undefined, turn.thinking));
+				}
+
+				if (turn.content) {
+					append(assistantCard, $('.nexus-turn-content', undefined, turn.content));
+				} else if (status === 'running') {
+					append(assistantCard, $('.nexus-turn-content.is-waiting', undefined, localize('nexus.turn.waitingOutput', "Connecting to {0}...", providerLabel)));
+				}
+
+				if (turn.toolCalls && turn.toolCalls.length > 0) {
+					const toolsWrap = append(assistantCard, $('.nexus-tool-calls'));
+					for (const tc of turn.toolCalls) {
+						const tcRow = append(toolsWrap, $('.nexus-tool-call'));
+						append(tcRow, $('.nexus-tool-call-name', undefined, localize('nexus.turn.toolCallLabel', "Tool Call: {0}", tc.name)));
+						append(tcRow, $('pre.nexus-tool-call-args', undefined, tc.argumentsJson));
+					}
+				}
+
+				if (turn.structuredOutputJson) {
+					const structWrap = append(assistantCard, $('.nexus-structured-output'));
+					append(structWrap, $('.nexus-structured-output-label', undefined, localize('nexus.turn.structuredLabel', "Structured Output (JSON)")));
+					append(structWrap, $('pre.nexus-structured-output-json', undefined, turn.structuredOutputJson));
+				}
+
+				if (turn.usage) {
+					const costLabel = turn.usage.costProvenance === 'verified_pricing' && turn.usage.estimatedCostUsd !== null
+						? `~$${turn.usage.estimatedCostUsd.toFixed(6)}`
+						: localize('nexus.turn.pricingUnknown', "pricing unknown");
+					append(assistantCard, $('.nexus-usage-footer', undefined, localize(
+						'nexus.turn.usageFooter',
+						"{0} in · {1} out · {2} total tok · {3}",
+						turn.usage.inputTokens,
+						turn.usage.outputTokens,
+						turn.usage.totalTokens,
+						costLabel
+					)));
+				}
+
+				if (turn.trace && turn.trace.length > 0) {
+					const traceWidget = new NexusTraceWidget(
+						assistantCard,
+						turn.trace,
+						this.expandedTraceTurnIds.has(turn.id),
+						expanded => {
+							if (expanded) {
+								this.expandedTraceTurnIds.add(turn.id);
+							} else {
+								this.expandedTraceTurnIds.delete(turn.id);
+							}
+						}
+					);
+					this.turnDisposables.add(traceWidget);
+				}
 			} else {
 				const status = turn.status ?? 'blocked';
 				const diagnosticCard = append(this.streamElement, $('.nexus-turn.nexus-turn-diagnostic'));
@@ -226,13 +415,34 @@ export class NexusChatWidget extends Disposable {
 				const badge = append(meta, $('.nexus-diagnostic-badge'));
 				const badgeIcon = append(badge, $('span'));
 				badgeIcon.className = ThemeIcon.asClassName(status === 'failed' ? Codicon.error : Codicon.shield);
-				append(badge, $('span', undefined, turn.summary ?? localize('nexus.turn.defaultSummary', "Blocked — Phase 1 Foundation")));
+				append(badge, $('span', undefined, turn.summary ?? localize('nexus.turn.defaultSummary', "Gateway Diagnostic")));
 				append(meta, $('span', undefined, providerLabel));
 
 				append(diagnosticCard, $('p.nexus-turn-content', undefined, turn.content));
 
+				if (turn.errorCode === 'PROVIDER_NOT_CONNECTED' || turn.errorCode === 'AUTH_INVALID') {
+					const ctaBtn = append(diagnosticCard, $('button.nexus-configure-cta', {
+						type: 'button'
+					}, localize('nexus.turn.configureKeyCta', "Configure {0} API Key", providerLabel))) as HTMLButtonElement;
+					this.turnDisposables.add(addDisposableListener(ctaBtn, EventType.CLICK, () => {
+						this.settingsWidget.setExpanded(true, turn.providerId);
+					}));
+				}
+
 				if (turn.trace && turn.trace.length > 0) {
-					this.traceDisposables.add(new NexusTraceWidget(diagnosticCard, turn.trace));
+					const traceWidget = new NexusTraceWidget(
+						diagnosticCard,
+						turn.trace,
+						this.expandedTraceTurnIds.has(turn.id),
+						expanded => {
+							if (expanded) {
+								this.expandedTraceTurnIds.add(turn.id);
+							} else {
+								this.expandedTraceTurnIds.delete(turn.id);
+							}
+						}
+					);
+					this.turnDisposables.add(traceWidget);
 				}
 			}
 		}

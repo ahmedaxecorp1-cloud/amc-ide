@@ -20,18 +20,20 @@ export class NexusTraceWidget extends Disposable {
 
 	constructor(
 		container: HTMLElement,
-		steps: readonly INexusExecutionTraceStep[]
+		steps: readonly INexusExecutionTraceStep[],
+		initialExpanded = false,
+		onExpandedChange?: (expanded: boolean) => void
 	) {
 		super();
 
 		const root = append(container, $('.nexus-trace-widget'));
 		this.toggleButton = append(root, $('button.nexus-trace-toggle', {
 			type: 'button',
-			'aria-expanded': 'false'
+			'aria-expanded': initialExpanded ? 'true' : 'false'
 		})) as HTMLButtonElement;
 
 		this.chevronEl = append(this.toggleButton, $('span.nexus-trace-chevron'));
-		this.chevronEl.className = `nexus-trace-chevron ${ThemeIcon.asClassName(Codicon.chevronRight)}`;
+		this.chevronEl.className = `nexus-trace-chevron ${ThemeIcon.asClassName(initialExpanded ? Codicon.chevronDown : Codicon.chevronRight)}`;
 
 		const pulseEl = append(this.toggleButton, $('span.nexus-trace-pulse'));
 		pulseEl.className = `nexus-trace-pulse ${ThemeIcon.asClassName(nexusTraceIcon)}`;
@@ -43,7 +45,8 @@ export class NexusTraceWidget extends Disposable {
 		)));
 
 		this.listEl = append(root, $('.nexus-trace-list'));
-		this.listEl.hidden = true;
+		this.expanded = initialExpanded;
+		this.listEl.hidden = !initialExpanded;
 
 		for (const step of steps) {
 			const row = append(this.listEl, $('.nexus-trace-step'));
@@ -61,6 +64,7 @@ export class NexusTraceWidget extends Disposable {
 
 		this._register(addDisposableListener(this.toggleButton, EventType.CLICK, () => {
 			this.setExpanded(!this.expanded);
+			onExpandedChange?.(this.expanded);
 		}));
 	}
 
@@ -76,8 +80,12 @@ export class NexusTraceWidget extends Disposable {
 		switch (status) {
 			case 'completed':
 				return Codicon.pass;
+			case 'running':
+				return Codicon.sync;
 			case 'blocked':
 				return Codicon.shield;
+			case 'canceled':
+				return Codicon.circleSlash;
 			case 'failed':
 				return Codicon.error;
 			case 'pending':
@@ -90,8 +98,12 @@ export class NexusTraceWidget extends Disposable {
 		switch (status) {
 			case 'completed':
 				return localize('nexus.trace.status.completed', "Completed");
+			case 'running':
+				return localize('nexus.trace.status.running', "Running");
 			case 'blocked':
 				return localize('nexus.trace.status.blocked', "Blocked");
+			case 'canceled':
+				return localize('nexus.trace.status.canceled', "Canceled");
 			case 'failed':
 				return localize('nexus.trace.status.failed', "Failed");
 			case 'pending':

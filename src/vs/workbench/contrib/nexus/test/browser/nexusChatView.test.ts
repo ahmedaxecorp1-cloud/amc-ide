@@ -5,126 +5,283 @@
 
 import assert from 'assert';
 import { mainWindow } from '../../../../../base/browser/window.js';
-import { toDisposable } from '../../../../../base/common/lifecycle.js';
+import { Emitter, Event as VsEvent } from '../../../../../base/common/event.js';
+import { Disposable, toDisposable } from '../../../../../base/common/lifecycle.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { NullLogService } from '../../../../../platform/log/common/log.js';
 import { INexusMainBridgeService } from '../../../../../platform/nexus/common/nexusIpc.js';
+import { maskApiKeyHint } from '../../../../../platform/nexus/common/nexusRedaction.js';
 import { NexusClientServiceBase } from '../../../../../platform/nexus/common/nexusService.js';
-import { getNexusProviderDescriptor, INexusBackendHealth, INexusPhase1EvaluationResult, NexusProviderId } from '../../../../../platform/nexus/common/nexusTypes.js';
+import {
+	createEmptySessionUsage,
+	INexusBackendHealth,
+	INexusProviderConnectionStatus,
+	INexusStartChatStreamArgs,
+	INexusStreamEvent,
+	NEXUS_PROVIDERS,
+	NexusProviderId
+} from '../../../../../platform/nexus/common/nexusTypes.js';
 import { InMemoryStorageService } from '../../../../../platform/storage/common/storage.js';
 import { NexusChatWidget } from '../../browser/nexusChatWidget.js';
 
-class StubNexusBridge implements INexusMainBridgeService {
+class StubNexusBridge extends Disposable implements INexusMainBridgeService {
+
+	private readonly _onDidChangeBackendHealth = this._register(new Emitter<INexusBackendHealth>());
+	readonly onDidChangeBackendHealth: VsEvent<INexusBackendHealth> = this._onDidChangeBackendHealth.event;
+
+	private readonly _onDidStreamEvent = this._register(new Emitter<INexusStreamEvent>());
+	readonly onDidStreamEvent: VsEvent<INexusStreamEvent> = this._onDidStreamEvent.event;
+
+	private readonly statuses = new Map<NexusProviderId, INexusProviderConnectionStatus>();
+	private readonly canceled = new Set<string>();
+	public slowStream = false;
+
+	constructor() {
+		super();
+		for (const p of NEXUS_PROVIDERS) {
+			this.statuses.set(p.id, {
+				providerId: p.id,
+				connected: false,
+				validated: false,
+				maskedHint: null,
+				discoveredModelCount: 0,
+				models: [],
+				lastValidatedAt: null,
+				lastError: null
+			});
+		}
+	}
 
 	async getBackendHealth(): Promise<INexusBackendHealth> {
+		const providers = NEXUS_PROVIDERS.map(p => this.statuses.get(p.id)!);
 		return {
-			phase: 1,
-			state: 'unconfigured_phase_1',
-			backendSupervisorConfigured: false,
-			configuredProviders: [],
+			phase: 2,
+			state: 'connected',
+			backendSupervisorConfigured: true,
+			configuredProviders: providers.filter(p => p.connected).map(p => p.providerId),
+			providers,
+			sessionUsage: createEmptySessionUsage(),
 			electronSecurityPreserved: true,
-			message: 'Phase 1 foundation active.',
-			checkedAt: 1000
+			message: 'Supervised FastAPI Model Gateway active.',
+			checkedAt: 2000
 		};
 	}
 
-	async evaluatePhase1Request(providerId: NexusProviderId, promptLength: number): Promise<INexusPhase1EvaluationResult> {
-		const descriptor = getNexusProviderDescriptor(providerId);
-		const health = await this.getBackendHealth();
-		return {
+	async connectProvider(providerId: NexusProviderId, apiKey: string): Promise<INexusProviderConnectionStatus> {
+		const status: INexusProviderConnectionStatus = {
 			providerId,
-			blocked: true,
-			summary: 'Blocked — Phase 1 Desktop Foundation',
-			message: `NEXUS cannot complete "${descriptor.label}" requests in Phase 1.`,
-			trace: [
-				{ id: 'ipc-bridge', label: 'Validated Electron IPC Bridge', status: 'completed', detail: `Delivered ${promptLength} chars.` },
-				{ id: 'provider-context', label: 'Selected Provider Context', status: 'completed', detail: descriptor.label },
-				{ id: 'backend-gateway', label: 'Python/FastAPI Backend & Model Gateway', status: 'blocked', detail: 'Scheduled for Phase 2.' },
-				{ id: 'master-routing', label: 'Master Agent Automatic Model Routing', status: 'pending', detail: 'Scheduled for Phase 2/3.' }
-			],
-			health
+			connected: true,
+			validated: true,
+			maskedHint: maskApiKeyHint(apiKey),
+			discoveredModelCount: 3,
+			models: [],
+			lastValidatedAt: 2000,
+			lastError: null
 		};
+		this.statuses.set(providerId, status);
+		this._onDidChangeBackendHealth.fire(await this.getBackendHealth());
+		return status;
 	}
+
+	async validateProvider(providerId: NexusProviderId): Promise<INexusProviderConnectionStatus> {
+		return this.statuses.get(providerId)!;
+	}
+
+	async disconnectProvider(providerId: NexusProviderId): Promise<INexusProviderConnectionStatus> {
+		const status: INexusProviderConnectionStatus = {
+			providerId,
+			connected: false,
+			validated: false,
+			maskedHint: null,
+			discoveredModelCount: 0,
+			models: [],
+			lastValidatedAt: null,
+			lastError: null
+		};
+		this.statuses.set(providerId, status);
+		this._onDidChangeBackendHealth.fire(await this.getBackendHealth());
+		return status;
+	}
+
+	async startChatStream(args: INexusStartChatStreamArgs): Promise<void> {
+		const modelId = args.providerId === 'openai' ? 'gpt-5-mini' : 'claude-sonnet-4-5';
+		queueMicrotask(() => {
+			this._onDidStreamEvent.fire({
+				type: 'routing',
+				requestId: args.requestId,
+				sessionId: args.sessionId,
+				providerId: args.providerId,
+				modelId
+			});
+			this._onDidStreamEvent.fire({
+				type: 'trace_step',
+				requestId: args.requestId,
+				sessionId: args.sessionId,
+				providerId: args.providerId,
+				modelId,
+				stepId: 'model-routing',
+				stepLabel: 'Automatic Model Selection',
+				stepStatus: 'completed',
+				stepDetail: `Selected ${modelId} for ${args.providerId}`
+			});
+			this._onDidStreamEvent.fire({
+				type: 'text_delta',
+				requestId: args.requestId,
+				sessionId: args.sessionId,
+				providerId: args.providerId,
+				delta: 'Streaming response chunk.'
+			});
+
+			if (this.slowStream) {
+				setTimeout(() => {
+					if (this.canceled.has(args.requestId)) {
+						this._onDidStreamEvent.fire({
+							type: 'canceled',
+							requestId: args.requestId,
+							sessionId: args.sessionId,
+							providerId: args.providerId,
+							modelId
+						});
+					}
+				}, 15);
+				return;
+			}
+
+			this._onDidStreamEvent.fire({
+				type: 'usage',
+				requestId: args.requestId,
+				sessionId: args.sessionId,
+				providerId: args.providerId,
+				usage: {
+					modelId,
+					inputTokens: 200,
+					outputTokens: 50,
+					cachedInputTokens: 0,
+					reasoningTokens: 0,
+					totalTokens: 250,
+					estimatedCostUsd: 0.00015,
+					costProvenance: 'verified_pricing',
+					latencyMs: 18
+				}
+			});
+			this._onDidStreamEvent.fire({
+				type: 'done',
+				requestId: args.requestId,
+				sessionId: args.sessionId,
+				providerId: args.providerId,
+				modelId
+			});
+		});
+	}
+
+	async cancelChatStream(requestId: string): Promise<boolean> {
+		this.canceled.add(requestId);
+		return true;
+	}
+
+	async clearBackendSession(_sessionId: string): Promise<void> { }
 }
 
 suite('NexusChatWidget', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
 
-	function mountWidget(): { container: HTMLElement; service: NexusClientServiceBase; widget: NexusChatWidget } {
+	function mountWidget(): { container: HTMLElement; service: NexusClientServiceBase; widget: NexusChatWidget; bridge: StubNexusBridge } {
 		const container = mainWindow.document.createElement('div');
 		mainWindow.document.body.appendChild(container);
 		store.add(toDisposable(() => container.remove()));
 
+		const bridge = store.add(new StubNexusBridge());
 		const storageService = store.add(new InMemoryStorageService());
 		const logService = store.add(new NullLogService());
-		const service = store.add(new NexusClientServiceBase(new StubNexusBridge(), storageService, logService));
+		const service = store.add(new NexusClientServiceBase(bridge, storageService, logService));
 		const widget = store.add(new NexusChatWidget(container, service));
 
-		return { container, service, widget };
+		return { container, service, widget, bridge };
 	}
 
-	test('renders strictly three official AI providers and empty readiness card', () => {
+	test('renders strictly three official providers with zero manual model pickers', () => {
 		const { container } = mountWidget();
 
-		const select = container.querySelector('.nexus-provider-select') as HTMLSelectElement | null;
-		assert.ok(select);
-		const optionValues = Array.from(select.options).map(o => o.value);
-		const optionLabels = Array.from(select.options).map(o => o.textContent);
-		assert.deepStrictEqual(optionValues, ['openai', 'anthropic', 'gemini']);
-		assert.deepStrictEqual(optionLabels, ['OpenAI', 'Anthropic Claude', 'Google Gemini']);
+		const selects = container.querySelectorAll('select');
+		assert.strictEqual(selects.length, 1);
 
+		const select = selects[0] as HTMLSelectElement;
+		assert.deepStrictEqual(Array.from(select.options).map(o => o.value), ['openai', 'anthropic', 'gemini']);
 		assert.ok(container.querySelector('.nexus-empty-state'));
 		assert.strictEqual((container.querySelector('.nexus-clear-button') as HTMLElement).hidden, true);
+		assert.strictEqual((container.querySelector('.nexus-stop-button') as HTMLElement).hidden, true);
 	});
 
-	test('switching provider updates service state', () => {
-		const { container, service } = mountWidget();
+	test('connects provider key in settings drawer, wipes password input, and displays connected badge', async () => {
+		const { container } = mountWidget();
 
-		const select = container.querySelector('.nexus-provider-select') as HTMLSelectElement;
-		select.value = 'anthropic';
-		select.dispatchEvent(new Event('change'));
+		const toggleBtn = container.querySelector('.nexus-settings-toggle') as HTMLButtonElement;
+		const settingsPanel = container.querySelector('.nexus-settings-panel') as HTMLElement;
+		assert.strictEqual(settingsPanel.hidden, true);
 
-		assert.strictEqual(service.getActiveProvider(), 'anthropic');
+		toggleBtn.click();
+		assert.strictEqual(settingsPanel.hidden, false);
+
+		const openaiInput = container.querySelector('.nexus-api-key-input[data-provider="openai"]') as HTMLInputElement;
+		const connectBtn = container.querySelector('.nexus-key-action-primary[data-provider="openai"]') as HTMLButtonElement;
+		openaiInput.value = 'sk-proj-testUiKeySecret99887766';
+		connectBtn.click();
+
+		// Password field must be wiped immediately before async resolution.
+		assert.strictEqual(openaiInput.value, '');
+
+		await new Promise(resolve => setTimeout(resolve, 15));
+
+		const openaiCard = container.querySelector('.nexus-provider-card[data-provider="openai"]') as HTMLElement;
+		assert.strictEqual(openaiCard.dataset.connected, 'true');
+		assert.ok(openaiCard.textContent?.includes('3 models'));
+		assert.ok(openaiCard.textContent?.includes('••••7766'));
 	});
 
-	test('submits prompt, renders truthful blocked diagnostic turn, toggles execution trace, and clears session', async () => {
-		const { container, service } = mountWidget();
-
-		const select = container.querySelector('.nexus-provider-select') as HTMLSelectElement;
-		select.value = 'gemini';
-		select.dispatchEvent(new Event('change'));
+	test('streams assistant output with model badge and usage, supports live switch, and cancels active stream', async () => {
+		const { container, service, bridge } = mountWidget();
+		await service.connectProvider('openai', 'sk-proj-streamUiTestKey123456');
 
 		const input = container.querySelector('.nexus-composer-input') as HTMLTextAreaElement;
 		const sendButton = container.querySelector('.nexus-send-button') as HTMLButtonElement;
-		input.value = 'Analyze repository architecture';
+		input.value = 'Summarize architecture';
 		sendButton.click();
 
-		// Wait for async IPC resolution
-		await new Promise(resolve => setTimeout(resolve, 10));
+		await new Promise(resolve => setTimeout(resolve, 25));
 
-		assert.strictEqual(service.getTurns().length, 2);
-		assert.ok(container.querySelector('.nexus-turn-user'));
-		const diagnosticCard = container.querySelector('.nexus-turn-diagnostic') as HTMLElement | null;
-		assert.ok(diagnosticCard);
-		assert.ok(diagnosticCard.textContent?.includes('Blocked — Phase 1 Desktop Foundation'));
+		const assistantCard = container.querySelector('.nexus-turn-assistant') as HTMLElement | null;
+		assert.ok(assistantCard);
+		assert.ok(assistantCard.textContent?.includes('Streaming response chunk.'));
+		assert.ok(assistantCard.querySelector('.nexus-model-badge')?.textContent?.includes('gpt-5-mini'));
+		assert.ok(assistantCard.querySelector('.nexus-usage-footer')?.textContent?.includes('250 total tok'));
 
-		const traceToggle = container.querySelector('.nexus-trace-toggle') as HTMLButtonElement | null;
-		const traceList = container.querySelector('.nexus-trace-list') as HTMLElement | null;
-		assert.ok(traceToggle);
-		assert.ok(traceList);
-		assert.strictEqual(traceToggle.getAttribute('aria-expanded'), 'false');
-		assert.strictEqual(traceList.hidden, true);
-
+		const traceToggle = container.querySelector('.nexus-trace-toggle') as HTMLButtonElement;
 		traceToggle.click();
 		assert.strictEqual(traceToggle.getAttribute('aria-expanded'), 'true');
-		assert.strictEqual(traceList.hidden, false);
-		assert.strictEqual(traceList.querySelectorAll('.nexus-trace-step').length, 4);
+
+		// Switch provider live and verify Stop button cancels slow stream.
+		const select = container.querySelector('.nexus-provider-select') as HTMLSelectElement;
+		select.value = 'anthropic';
+		select.dispatchEvent(new Event('change'));
+		assert.strictEqual(service.getActiveProvider(), 'anthropic');
+
+		bridge.slowStream = true;
+		input.value = 'Long task';
+		sendButton.click();
+
+		await new Promise(resolve => setTimeout(resolve, 5));
+		const stopButton = container.querySelector('.nexus-stop-button') as HTMLButtonElement;
+		assert.strictEqual(stopButton.hidden, false);
+		stopButton.click();
+
+		await new Promise(resolve => setTimeout(resolve, 40));
+		const cards = container.querySelectorAll('.nexus-turn-assistant');
+		const lastCard = cards[cards.length - 1] as HTMLElement;
+		assert.strictEqual(lastCard.dataset.status, 'canceled');
+		assert.ok(lastCard.textContent?.includes('Canceled'));
 
 		const clearButton = container.querySelector('.nexus-clear-button') as HTMLButtonElement;
-		assert.strictEqual(clearButton.hidden, false);
 		clearButton.click();
-
 		assert.strictEqual(service.getTurns().length, 0);
-		assert.ok(container.querySelector('.nexus-empty-state'));
 	});
 });

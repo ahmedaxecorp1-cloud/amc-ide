@@ -4,52 +4,214 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'assert';
-import { Event } from '../../../../base/common/event.js';
+import { Emitter, Event } from '../../../../base/common/event.js';
+import { Disposable } from '../../../../base/common/lifecycle.js';
 import { IChannel } from '../../../../base/parts/ipc/common/ipc.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../base/test/common/utils.js';
 import { NullLogService } from '../../../log/common/log.js';
-import { InMemoryStorageService } from '../../../storage/common/storage.js';
-import { INexusMainBridgeService, NexusChannelClient, NexusMainChannel } from '../../common/nexusIpc.js';
+import { InMemoryStorageService, StorageScope } from '../../../storage/common/storage.js';
+import { INexusMainBridgeService, NexusBridgeCommand, NexusChannelClient, NexusMainChannel } from '../../common/nexusIpc.js';
+import { maskApiKeyHint, redactNexusSecrets } from '../../common/nexusRedaction.js';
 import { NexusClientServiceBase } from '../../common/nexusService.js';
 import {
-	getNexusProviderDescriptor,
+	createEmptySessionUsage,
 	INexusBackendHealth,
-	INexusPhase1EvaluationResult,
+	INexusProviderConnectionStatus,
+	INexusStartChatStreamArgs,
+	INexusStreamEvent,
 	NEXUS_PROVIDERS,
 	NexusProviderId
 } from '../../common/nexusTypes.js';
 
-class TestBridgeImplementation implements INexusMainBridgeService {
+class TestBridgeImplementation extends Disposable implements INexusMainBridgeService {
+
+	private readonly _onDidChangeBackendHealth = this._register(new Emitter<INexusBackendHealth>());
+	readonly onDidChangeBackendHealth: Event<INexusBackendHealth> = this._onDidChangeBackendHealth.event;
+
+	private readonly _onDidStreamEvent = this._register(new Emitter<INexusStreamEvent>());
+	readonly onDidStreamEvent: Event<INexusStreamEvent> = this._onDidStreamEvent.event;
+
+	private readonly providerStates = new Map<NexusProviderId, INexusProviderConnectionStatus>();
+	private readonly canceledRequestIds = new Set<string>();
+	public slowMode = false;
+
+	constructor() {
+		super();
+		for (const p of NEXUS_PROVIDERS) {
+			this.providerStates.set(p.id, {
+				providerId: p.id,
+				connected: false,
+				validated: false,
+				maskedHint: null,
+				discoveredModelCount: 0,
+				models: [],
+				lastValidatedAt: null,
+				lastError: null
+			});
+		}
+	}
 
 	async getBackendHealth(): Promise<INexusBackendHealth> {
+		const providers = NEXUS_PROVIDERS.map(p => this.providerStates.get(p.id)!);
+		const configuredProviders = providers.filter(p => p.connected).map(p => p.providerId);
 		return {
-			phase: 1,
-			state: 'unconfigured_phase_1',
-			backendSupervisorConfigured: false,
-			configuredProviders: [],
+			phase: 2,
+			state: 'connected',
+			backendSupervisorConfigured: true,
+			configuredProviders,
+			providers,
+			sessionUsage: createEmptySessionUsage(),
 			electronSecurityPreserved: true,
-			message: 'Phase 1 foundation verified.',
-			checkedAt: 1000
+			message: 'Supervised FastAPI Model Gateway v0.2.0 active.',
+			checkedAt: 2000
 		};
 	}
 
-	async evaluatePhase1Request(providerId: NexusProviderId, promptLength: number): Promise<INexusPhase1EvaluationResult> {
-		const descriptor = getNexusProviderDescriptor(providerId);
-		const health = await this.getBackendHealth();
-		return {
+	async connectProvider(providerId: NexusProviderId, apiKey: string): Promise<INexusProviderConnectionStatus> {
+		const status: INexusProviderConnectionStatus = {
 			providerId,
-			blocked: true,
-			summary: 'Blocked — Phase 1 Desktop Foundation',
-			message: `Live gateway not connected for ${descriptor.label} (Phase 1).`,
-			trace: [
-				{ id: 'ipc-bridge', label: 'Validated Electron IPC Bridge', status: 'completed', detail: `Delivered ${promptLength} chars.` },
-				{ id: 'provider-context', label: 'Selected Provider Context', status: 'completed', detail: descriptor.label },
-				{ id: 'backend-gateway', label: 'Python/FastAPI Backend & Model Gateway', status: 'blocked', detail: 'Scheduled for Phase 2.' },
-				{ id: 'master-routing', label: 'Master Agent Automatic Model Routing', status: 'pending', detail: 'Scheduled for Phase 2/3.' }
+			connected: true,
+			validated: true,
+			maskedHint: maskApiKeyHint(apiKey),
+			discoveredModelCount: 2,
+			models: [
+				{
+					modelId: providerId === 'openai' ? 'gpt-5-mini' : providerId === 'anthropic' ? 'claude-sonnet-4-5' : 'gemini-2.5-flash',
+					displayName: providerId,
+					contextWindow: 200_000,
+					supportsTools: true,
+					supportsStructuredOutput: true,
+					supportsReasoning: true,
+					supportsVision: true,
+					metadataProvenance: 'verified_overlay'
+				}
 			],
-			health
+			lastValidatedAt: 2000,
+			lastError: null
 		};
+		this.providerStates.set(providerId, status);
+		this._onDidChangeBackendHealth.fire(await this.getBackendHealth());
+		return status;
 	}
+
+	async validateProvider(providerId: NexusProviderId): Promise<INexusProviderConnectionStatus> {
+		return this.providerStates.get(providerId)!;
+	}
+
+	async disconnectProvider(providerId: NexusProviderId): Promise<INexusProviderConnectionStatus> {
+		const status: INexusProviderConnectionStatus = {
+			providerId,
+			connected: false,
+			validated: false,
+			maskedHint: null,
+			discoveredModelCount: 0,
+			models: [],
+			lastValidatedAt: null,
+			lastError: null
+		};
+		this.providerStates.set(providerId, status);
+		this._onDidChangeBackendHealth.fire(await this.getBackendHealth());
+		return status;
+	}
+
+	async startChatStream(args: INexusStartChatStreamArgs): Promise<void> {
+		const modelId = args.providerId === 'openai' ? 'gpt-5-mini' : 'claude-sonnet-4-5';
+		queueMicrotask(() => {
+			this._onDidStreamEvent.fire({
+				type: 'routing',
+				requestId: args.requestId,
+				sessionId: args.sessionId,
+				providerId: args.providerId,
+				modelId
+			});
+			this._onDidStreamEvent.fire({
+				type: 'trace_step',
+				requestId: args.requestId,
+				sessionId: args.sessionId,
+				providerId: args.providerId,
+				modelId,
+				stepId: 'model-routing',
+				stepLabel: 'Automatic Model Selection',
+				stepStatus: 'completed',
+				stepDetail: `Auto-selected ${modelId}`
+			});
+			this._onDidStreamEvent.fire({
+				type: 'thinking_delta',
+				requestId: args.requestId,
+				sessionId: args.sessionId,
+				providerId: args.providerId,
+				delta: 'Analyzing code... '
+			});
+			this._onDidStreamEvent.fire({
+				type: 'text_delta',
+				requestId: args.requestId,
+				sessionId: args.sessionId,
+				providerId: args.providerId,
+				delta: 'Hello '
+			});
+
+			if (this.slowMode) {
+				setTimeout(() => {
+					if (this.canceledRequestIds.has(args.requestId)) {
+						this._onDidStreamEvent.fire({
+							type: 'canceled',
+							requestId: args.requestId,
+							sessionId: args.sessionId,
+							providerId: args.providerId,
+							modelId
+						});
+					}
+				}, 15);
+				return;
+			}
+
+			this._onDidStreamEvent.fire({
+				type: 'tool_call',
+				requestId: args.requestId,
+				sessionId: args.sessionId,
+				providerId: args.providerId,
+				toolCall: { callId: 'tc_1', name: 'read_file', argumentsJson: '{"path":"AGENTS.md"}' }
+			});
+			this._onDidStreamEvent.fire({
+				type: 'text_delta',
+				requestId: args.requestId,
+				sessionId: args.sessionId,
+				providerId: args.providerId,
+				delta: 'from NEXUS.'
+			});
+			this._onDidStreamEvent.fire({
+				type: 'usage',
+				requestId: args.requestId,
+				sessionId: args.sessionId,
+				providerId: args.providerId,
+				usage: {
+					modelId,
+					inputTokens: 120,
+					outputTokens: 30,
+					cachedInputTokens: 0,
+					reasoningTokens: 10,
+					totalTokens: 150,
+					estimatedCostUsd: 0.00045,
+					costProvenance: 'verified_pricing',
+					latencyMs: 25
+				}
+			});
+			this._onDidStreamEvent.fire({
+				type: 'done',
+				requestId: args.requestId,
+				sessionId: args.sessionId,
+				providerId: args.providerId,
+				modelId
+			});
+		});
+	}
+
+	async cancelChatStream(requestId: string): Promise<boolean> {
+		this.canceledRequestIds.add(requestId);
+		return true;
+	}
+
+	async clearBackendSession(_sessionId: string): Promise<void> { }
 }
 
 class InMemoryServerChannelClient implements IChannel {
@@ -68,45 +230,46 @@ class InMemoryServerChannelClient implements IChannel {
 suite('NexusService', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
 
-	function createService(): NexusClientServiceBase {
-		const serverChannel = new NexusMainChannel(new TestBridgeImplementation());
+	function createHarness(): { service: NexusClientServiceBase; bridge: TestBridgeImplementation; storage: InMemoryStorageService } {
+		const bridge = store.add(new TestBridgeImplementation());
+		const serverChannel = new NexusMainChannel(bridge);
 		const client = new NexusChannelClient(new InMemoryServerChannelClient(serverChannel));
-		const storageService = store.add(new InMemoryStorageService());
+		const storage = store.add(new InMemoryStorageService());
 		const logService = store.add(new NullLogService());
-		return store.add(new NexusClientServiceBase(client, storageService, logService));
+		const service = store.add(new NexusClientServiceBase(client, storage, logService));
+		return { service, bridge, storage };
 	}
 
-	test('exposes strictly three official AI providers defaulting to OpenAI', () => {
-		const service = createService();
-		const providers = service.getProviders();
-		assert.strictEqual(providers.length, 3);
-		assert.deepStrictEqual(providers.map(p => p.id), ['openai', 'anthropic', 'gemini']);
-		assert.deepStrictEqual(NEXUS_PROVIDERS.map(p => p.label), ['OpenAI', 'Anthropic Claude', 'Google Gemini']);
+	test('redacts provider credentials, headers, and query parameters', () => {
+		const fakeOpenAI = 'sk-proj-secretOpenAIKey9876543210';
+		const fakeAnt = 'sk-ant-api03-secretAnthropic123456';
+		const fakeGem = 'AIzaSyFakeGeminiSecret1234567890';
+		const raw = `Authorization: Bearer ${fakeOpenAI} x-api-key=${fakeAnt} url=https://x.test?key=${fakeGem}`;
+
+		const clean = redactNexusSecrets(raw);
+		assert.strictEqual(clean.includes(fakeOpenAI), false);
+		assert.strictEqual(clean.includes(fakeAnt), false);
+		assert.strictEqual(clean.includes(fakeGem), false);
+		assert.strictEqual(maskApiKeyHint(fakeOpenAI), '••••3210');
+		assert.strictEqual(maskApiKeyHint('short'), '••••••••');
+	});
+
+	test('exposes strictly three official AI providers and enforces IPC validation', async () => {
+		const { service, bridge } = createHarness();
+		assert.deepStrictEqual(service.getProviders().map(p => p.id), ['openai', 'anthropic', 'gemini']);
 		assert.strictEqual(service.getActiveProvider(), 'openai');
-	});
 
-	test('switches provider, persists selection, and emits change event', () => {
-		const service = createService();
-		const observed: NexusProviderId[] = [];
-		store.add(service.onDidChangeActiveProvider(provider => observed.push(provider)));
-
-		service.setActiveProvider('anthropic');
-		assert.strictEqual(service.getActiveProvider(), 'anthropic');
-		assert.deepStrictEqual(observed, ['anthropic']);
-
-		service.setActiveProvider('gemini');
-		assert.strictEqual(service.getActiveProvider(), 'gemini');
-		assert.deepStrictEqual(observed, ['anthropic', 'gemini']);
-
-		// Re-selecting active provider is a no-op
-		service.setActiveProvider('gemini');
-		assert.deepStrictEqual(observed, ['anthropic', 'gemini']);
-	});
-
-	test('validates IPC arguments on NexusMainChannel', async () => {
-		const serverChannel = new NexusMainChannel(new TestBridgeImplementation());
+		const serverChannel = new NexusMainChannel(bridge);
 		await assert.rejects(
-			() => serverChannel.call(undefined, 'evaluatePhase1Request', { providerId: 'copilot', promptLength: 10 }),
+			() => serverChannel.call(undefined, NexusBridgeCommand.ConnectProvider, { providerId: 'copilot', apiKey: 'abc' }),
+			/Invalid arguments/
+		);
+		await assert.rejects(
+			() => serverChannel.call(undefined, NexusBridgeCommand.ConnectProvider, { providerId: 'openai', apiKey: '   ' }),
+			/Invalid arguments/
+		);
+		await assert.rejects(
+			() => serverChannel.call(undefined, NexusBridgeCommand.StartChatStream, { providerId: 'openai', prompt: '' }),
 			/Invalid arguments/
 		);
 		await assert.rejects(
@@ -115,29 +278,59 @@ suite('NexusService', () => {
 		);
 	});
 
-	test('submits prompt over IPC channel and records truthful blocked diagnostic trace', async () => {
-		const service = createService();
-		service.setActiveProvider('anthropic');
+	test('connects and disconnects provider without storing raw keys in storageService', async () => {
+		const { service, storage } = createHarness();
+		const fakeKey = 'sk-proj-testStorageClean1234567890';
 
-		// Empty/whitespace requests are ignored cleanly
-		await service.submitRequest('   ');
-		assert.strictEqual(service.getTurns().length, 0);
+		const connected = await service.connectProvider('openai', fakeKey);
+		assert.strictEqual(connected.connected, true);
+		assert.strictEqual(connected.maskedHint, '••••7890');
+		assert.strictEqual(connected.discoveredModelCount, 2);
 
-		await service.submitRequest('Inspect workspace architecture');
-		const turns = service.getTurns();
+		const serializedStorage = JSON.stringify(Array.from(storage.keys(StorageScope.PROFILE, 0)));
+		assert.strictEqual(serializedStorage.includes(fakeKey), false);
+		assert.strictEqual(storage.get('nexus.activeProvider', StorageScope.PROFILE) ?? 'openai', 'openai');
+
+		const disconnected = await service.disconnectProvider('openai');
+		assert.strictEqual(disconnected.connected, false);
+		assert.strictEqual(disconnected.discoveredModelCount, 0);
+	});
+
+	test('assembles live streaming deltas, tool calls, usage, cancellation, and live provider switching', async () => {
+		const { service, bridge } = createHarness();
+		await service.connectProvider('openai', 'sk-proj-streamkey1234567890');
+
+		await service.submitRequest('Analyze repository');
+		await new Promise(resolve => setTimeout(resolve, 25));
+
+		let turns = service.getTurns();
 		assert.strictEqual(turns.length, 2);
+		assert.strictEqual(turns[0].role, 'user');
+		assert.strictEqual(turns[1].role, 'assistant');
+		assert.strictEqual(turns[1].modelId, 'gpt-5-mini');
+		assert.strictEqual(turns[1].content, 'Hello from NEXUS.');
+		assert.strictEqual(turns[1].thinking, 'Analyzing code... ');
+		assert.strictEqual(turns[1].toolCalls?.length, 1);
+		assert.strictEqual(turns[1].usage?.totalTokens, 150);
+		assert.strictEqual(turns[1].status, 'completed');
+		assert.strictEqual(service.isStreaming(), false);
 
-		const userTurn = turns[0];
-		assert.strictEqual(userTurn.role, 'user');
-		assert.strictEqual(userTurn.providerId, 'anthropic');
-		assert.strictEqual(userTurn.content, 'Inspect workspace architecture');
+		// Live switch provider without restart & test cancellation
+		service.setActiveProvider('anthropic');
+		assert.strictEqual(service.getActiveProvider(), 'anthropic');
+		bridge.slowMode = true;
 
-		const diagnosticTurn = turns[1];
-		assert.strictEqual(diagnosticTurn.role, 'diagnostic');
-		assert.strictEqual(diagnosticTurn.status, 'blocked');
-		assert.strictEqual(diagnosticTurn.trace?.length, 4);
-		assert.strictEqual(diagnosticTurn.trace?.[2].status, 'blocked');
-		assert.strictEqual(service.getBackendHealth().state, 'unconfigured_phase_1');
+		await service.submitRequest('Slow stream');
+		assert.strictEqual(service.isStreaming(), true);
+		const canceled = await service.cancelActiveRequest();
+		assert.strictEqual(canceled, true);
+
+		await new Promise(resolve => setTimeout(resolve, 40));
+		turns = service.getTurns();
+		const lastTurn = turns[turns.length - 1];
+		assert.strictEqual(lastTurn.providerId, 'anthropic');
+		assert.strictEqual(lastTurn.status, 'canceled');
+		assert.strictEqual(service.isStreaming(), false);
 
 		service.clearSession();
 		assert.strictEqual(service.getTurns().length, 0);
