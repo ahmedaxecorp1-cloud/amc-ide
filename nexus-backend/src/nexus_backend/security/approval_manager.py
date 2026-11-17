@@ -159,6 +159,10 @@ class HumanApprovalManager:
 			row = await session.get(ApprovalRequestRow, approval_id)
 			if row is None:
 				raise ValueError(f"Approval request '{approval_id}' not found.")
+			if row.status != "pending":
+				raise ValueError(
+					f"Approval request '{approval_id}' is already resolved as '{row.status}'; duplicate approval resolution is forbidden."
+				)
 			row.status = new_status
 			row.decision_reason = safe_reason
 			row.resolved_at = now_ms

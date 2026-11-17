@@ -65,9 +65,10 @@ class DatabaseManager:
 			await conn.run_sync(Base.metadata.create_all)
 			await self._run_controlled_migrations(conn)
 			await self._seed_provider_rows(conn)
+		await self.recover_interrupted_executions()
 
 	async def _run_controlled_migrations(self, conn: Any) -> None:
-		"""Idempotent schema migration adding Phase 4 columns to existing Phase 3 tables if missing."""
+		"""Idempotent schema migration adding Phase 4–6 columns to existing tables if missing."""
 		info_rows = (await conn.execute(text("PRAGMA table_info(orchestration_tasks)"))).all()
 		existing_cols = {str(r[1]) for r in info_rows}
 		phase4_cols = (
@@ -85,6 +86,70 @@ class DatabaseManager:
 				await conn.execute(
 					text(f"ALTER TABLE orchestration_tasks ADD COLUMN {col_name} {col_type}")
 				)
+
+		sess_rows = (await conn.execute(text("PRAGMA table_info(chat_sessions)"))).all()
+		sess_cols = {str(r[1]) for r in sess_rows}
+		if "title" not in sess_cols:
+			await conn.execute(
+				text("ALTER TABLE chat_sessions ADD COLUMN title VARCHAR(200) DEFAULT 'New Conversation'")
+			)
+
+		turn_rows = (await conn.execute(text("PRAGMA table_info(chat_turns)"))).all()
+		turn_cols = {str(r[1]) for r in turn_rows}
+		for col_name in ("master_plan_json", "context_paths_json", "usage_json"):
+			if col_name not in turn_cols:
+				await conn.execute(
+					text(f"ALTER TABLE chat_turns ADD COLUMN {col_name} TEXT")
+				)
+
+	async def recover_interrupted_executions(self) -> dict[str, int]:
+		"""Mark interrupted running turns/tasks as canceled/failed on startup without replaying non-idempotent tools."""
+		recovered_turns = 0
+		recovered_tasks = 0
+		recovered_runs = 0
+		now_ms = int(time.time() * 1000)
+
+		async with self.session_factory() as session:
+			running_turns = (
+				await session.execute(select(ChatTurnRow).where(ChatTurnRow.status == "running"))
+			).scalars().all()
+			for t in running_turns:
+				t.status = "canceled"
+				suffix = "\n\n[Interrupted by application restart — non-idempotent tool calls were not replayed.]"
+				if suffix not in (t.content or ""):
+					t.content = (t.content or "") + suffix
+				recovered_turns += 1
+
+			running_tasks = (
+				await session.execute(
+					select(OrchestrationTaskRow).where(OrchestrationTaskRow.status == "running")
+				)
+			).scalars().all()
+			for task in running_tasks:
+				task.status = "failed"
+				task.error_message = (
+					"Interrupted by application restart; non-idempotent tool calls were not replayed."
+				)
+				task.completed_at = now_ms
+				recovered_tasks += 1
+
+			running_runs = (
+				await session.execute(
+					select(OrchestrationRunRow).where(OrchestrationRunRow.status == "running")
+				)
+			).scalars().all()
+			for run in running_runs:
+				run.status = "interrupted_restart"
+				run.updated_at = now_ms
+				recovered_runs += 1
+
+			await session.commit()
+
+		return {
+			"recovered_turns": recovered_turns,
+			"recovered_tasks": recovered_tasks,
+			"recovered_runs": recovered_runs,
+		}
 
 	async def _seed_provider_rows(self, conn: Any) -> None:
 		for provider_id in ("openai", "anthropic", "gemini"):
@@ -243,23 +308,65 @@ class DatabaseManager:
 			)
 		return statuses
 
-	async def ensure_session(self, session_id: str, active_provider: ProviderId) -> None:
+	async def ensure_session(
+		self,
+		session_id: str,
+		active_provider: ProviderId,
+		*,
+		title: str | None = None,
+	) -> dict[str, Any]:
 		now_ms = int(time.time() * 1000)
+		safe_title = default_redactor.redact(title.strip()[:160]) if title and title.strip() else None
 		async with self.session_factory() as session:
 			row = await session.get(ChatSessionRow, session_id)
 			if row is None:
-				session.add(
-					ChatSessionRow(
-						session_id=session_id,
-						active_provider=active_provider,
-						created_at=now_ms,
-						updated_at=now_ms,
-					)
+				row = ChatSessionRow(
+					session_id=session_id,
+					title=safe_title or "New Conversation",
+					active_provider=active_provider,
+					created_at=now_ms,
+					updated_at=now_ms,
 				)
+				session.add(row)
 			else:
 				row.active_provider = active_provider
+				if safe_title and (row.title == "New Conversation" or title is not None):
+					row.title = safe_title
 				row.updated_at = now_ms
 			await session.commit()
+			return {
+				"session_id": row.session_id,
+				"title": row.title,
+				"active_provider": row.active_provider,
+				"created_at": row.created_at,
+				"updated_at": row.updated_at,
+			}
+
+	async def list_sessions(self) -> list[dict[str, Any]]:
+		async with self.session_factory() as session:
+			rows = (
+				await session.execute(
+					select(ChatSessionRow).order_by(ChatSessionRow.updated_at.desc())
+				)
+			).scalars().all()
+			out: list[dict[str, Any]] = []
+			for r in rows:
+				turn_rows = (
+					await session.execute(
+						select(ChatTurnRow.turn_id).where(ChatTurnRow.session_id == r.session_id)
+					)
+				).all()
+				out.append(
+					{
+						"session_id": r.session_id,
+						"title": r.title,
+						"active_provider": r.active_provider,
+						"turn_count": len(turn_rows),
+						"created_at": r.created_at,
+						"updated_at": r.updated_at,
+					}
+				)
+			return out
 
 	async def save_turn(
 		self,
@@ -274,6 +381,9 @@ class DatabaseManager:
 		tool_calls: list[dict[str, Any]] | None = None,
 		structured_output_json: str | None = None,
 		opaque_state: dict[str, Any] | None = None,
+		master_plan: dict[str, Any] | None = None,
+		context_paths: list[str] | None = None,
+		usage: dict[str, Any] | None = None,
 		status: str = "completed",
 		trace: list[dict[str, Any]] | None = None,
 	) -> None:
@@ -293,6 +403,12 @@ class DatabaseManager:
 			row.tool_calls_json = json.dumps(tool_calls) if tool_calls else None
 			row.structured_output_json = structured_output_json
 			row.opaque_state_json = json.dumps(opaque_state) if opaque_state else None
+			if master_plan is not None:
+				row.master_plan_json = default_redactor.redact(json.dumps(master_plan))
+			if context_paths is not None:
+				row.context_paths_json = json.dumps(context_paths)
+			if usage is not None:
+				row.usage_json = json.dumps(usage)
 			row.status = status
 			row.trace_json = json.dumps(trace) if trace else None
 			await session.commit()
@@ -333,7 +449,43 @@ class DatabaseManager:
 					.order_by(ChatTurnRow.created_at)
 				)
 			).scalars().all()
-			return [
+			appr_rows = (
+				await session.execute(
+					select(ApprovalRequestRow)
+					.where(ApprovalRequestRow.session_id == session_id)
+					.order_by(ApprovalRequestRow.created_at)
+				)
+			).scalars().all()
+
+		approvals_by_run: dict[str, list[dict[str, Any]]] = {}
+		for a in appr_rows:
+			approvals_by_run.setdefault(a.run_id, []).append(
+				{
+					"approval_id": a.approval_id,
+					"run_id": a.run_id,
+					"task_id": a.task_id,
+					"session_id": a.session_id,
+					"specialist_id": a.specialist_id,
+					"specialist_display_name": a.specialist_display_name,
+					"tool_id": a.tool_id,
+					"requested_action": a.requested_action,
+					"target_resources": json.loads(a.target_resources_json) if a.target_resources_json else [],
+					"exact_command_or_change": a.exact_command_or_change,
+					"risk_level": a.risk_level,
+					"expected_impact": a.expected_impact,
+					"status": a.status,
+					"decision_reason": a.decision_reason,
+				}
+			)
+
+		out: list[dict[str, Any]] = []
+		for r in rows:
+			master_plan = json.loads(r.master_plan_json) if r.master_plan_json else None
+			if isinstance(master_plan, dict) and "run_id" in master_plan:
+				run_id = str(master_plan["run_id"])
+				if run_id in approvals_by_run:
+					master_plan["pending_approvals"] = approvals_by_run[run_id]
+			out.append(
 				{
 					"turn_id": r.turn_id,
 					"role": r.role,
@@ -343,12 +495,47 @@ class DatabaseManager:
 					"thinking_summary": r.thinking_summary,
 					"tool_calls": json.loads(r.tool_calls_json) if r.tool_calls_json else [],
 					"structured_output_json": r.structured_output_json,
+					"master_plan": master_plan,
+					"context_paths": json.loads(r.context_paths_json) if r.context_paths_json else [],
+					"usage": json.loads(r.usage_json) if r.usage_json else None,
 					"status": r.status,
 					"trace": json.loads(r.trace_json) if r.trace_json else [],
 					"created_at": r.created_at,
 				}
-				for r in rows
-			]
+			)
+		return out
+
+	async def search_turns(
+		self,
+		query: str,
+		*,
+		session_id: str | None = None,
+	) -> list[dict[str, Any]]:
+		q_clean = query.strip().lower()
+		if not q_clean:
+			return []
+		async with self.session_factory() as session:
+			stmt = select(ChatTurnRow).order_by(ChatTurnRow.created_at.desc())
+			if session_id:
+				stmt = stmt.where(ChatTurnRow.session_id == session_id)
+			rows = (await session.execute(stmt)).scalars().all()
+			matches: list[dict[str, Any]] = []
+			for r in rows:
+				haystack = f"{r.content} {r.thinking_summary or ''} {r.master_plan_json or ''}".lower()
+				if q_clean in haystack:
+					matches.append(
+						{
+							"turn_id": r.turn_id,
+							"session_id": r.session_id,
+							"role": r.role,
+							"provider_id": r.provider_id,
+							"model_id": r.model_id,
+							"content": r.content,
+							"status": r.status,
+							"created_at": r.created_at,
+						}
+					)
+			return matches
 
 	async def get_usage_summary(self, session_id: str | None = None) -> SessionUsageSummary:
 		async with self.session_factory() as session:

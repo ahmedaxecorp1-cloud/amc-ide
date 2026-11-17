@@ -211,7 +211,7 @@ class StubNexusBridge extends Disposable implements INexusMainBridgeService {
 				requestId: args.requestId,
 				sessionId: args.sessionId,
 				providerId: args.providerId,
-				delta: 'Streaming response chunk.'
+				delta: 'Streaming response chunk in `src/service.py`:\n```python\ndef greet():\n    return "hi"\n```'
 			});
 
 			if (this.slowStream) {
@@ -352,13 +352,17 @@ suite('NexusChatWidget', () => {
 
 		const assistantCard = container.querySelector('.nexus-turn-assistant') as HTMLElement | null;
 		assert.ok(assistantCard);
-		assert.ok(assistantCard.textContent?.includes('Streaming response chunk.'));
+		assert.ok(assistantCard.textContent?.includes('Streaming response chunk'));
 		assert.ok(assistantCard.querySelector('.nexus-master-plan')?.textContent?.includes('architecture_design'));
 		assert.strictEqual(assistantCard.querySelectorAll('.nexus-dag-task').length, 1);
 		assert.ok(assistantCard.querySelector('.nexus-dag-source-badge')?.textContent?.includes('Created'));
 		assert.ok(assistantCard.querySelector('.nexus-tool-evidence')?.textContent?.includes('apply_patch'));
 		assert.ok(assistantCard.querySelector('.nexus-test-summary-badge')?.textContent?.includes('PASSED'));
 		assert.ok(assistantCard.querySelector('.nexus-approval-card'));
+		assert.ok(assistantCard.querySelector('.nexus-code-block'));
+		assert.ok(assistantCard.querySelector('.nexus-code-copy-btn'));
+		assert.ok(assistantCard.querySelector('.nexus-code-apply-btn'));
+		assert.ok(assistantCard.querySelector('.nexus-file-ref-pill'));
 
 		const approveBtn = assistantCard.querySelector('.nexus-approval-btn.is-approve') as HTMLButtonElement;
 		assert.ok(approveBtn);
@@ -397,5 +401,50 @@ suite('NexusChatWidget', () => {
 		const clearButton = container.querySelector('.nexus-clear-button') as HTMLButtonElement;
 		clearButton.click();
 		assert.strictEqual(service.getTurns().length, 0);
+	});
+
+	test('supports session switcher pills, context attachment chips, code block Apply/Copy actions, and search filtering', async () => {
+		const { container, service } = mountWidget();
+		await service.connectProvider('openai', 'sk-proj-uiPhase6Key123456');
+
+		// Attach context via UI
+		const ctxInput = container.querySelector('.nexus-context-input') as HTMLInputElement;
+		const attachBtn = container.querySelector('.nexus-attach-btn') as HTMLButtonElement;
+		ctxInput.value = 'src/service.py';
+		attachBtn.click();
+		assert.strictEqual(container.querySelectorAll('.nexus-context-chip').length, 1);
+
+		// Submit prompt
+		const input = container.querySelector('.nexus-composer-input') as HTMLTextAreaElement;
+		const sendButton = container.querySelector('.nexus-send-button') as HTMLButtonElement;
+		input.value = 'Update service';
+		sendButton.click();
+		await new Promise(resolve => setTimeout(resolve, 25));
+
+		// Verify user turn context chip and code block Apply event
+		assert.strictEqual(container.querySelectorAll('.nexus-turn-user .nexus-file-ref-pill').length, 1);
+		let appliedCode = '';
+		const sub = service.onDidRequestApplyCode(ev => {
+			appliedCode = ev.code;
+		});
+		const applyBtn = container.querySelector('.nexus-code-apply-btn') as HTMLButtonElement;
+		applyBtn.click();
+		assert.ok(appliedCode.includes('def greet():'));
+		sub.dispose();
+
+		// Create new session via + New button and switch back via session pill
+		const newSessionBtn = container.querySelector('.nexus-new-session-btn') as HTMLButtonElement;
+		newSessionBtn.click();
+		assert.ok(container.querySelector('.nexus-empty-state'));
+		const pills = container.querySelectorAll('.nexus-session-pill');
+		assert.strictEqual(pills.length, 2);
+		(pills[1] as HTMLButtonElement).click();
+		assert.strictEqual(container.querySelectorAll('.nexus-turn').length, 2);
+
+		// Filter turns via search input
+		const searchInput = container.querySelector('.nexus-search-input') as HTMLInputElement;
+		searchInput.value = 'nonexistent_query_xyz';
+		searchInput.dispatchEvent(new Event('input'));
+		assert.ok(container.querySelector('.nexus-search-empty'));
 	});
 });

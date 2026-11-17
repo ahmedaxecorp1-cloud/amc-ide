@@ -63,6 +63,7 @@ class ChatSessionRow(Base):
 	__tablename__ = "chat_sessions"
 
 	session_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+	title: Mapped[str] = mapped_column(String(200), default="New Conversation", nullable=False)
 	active_provider: Mapped[str] = mapped_column(String(32), default="openai", nullable=False)
 	created_at: Mapped[int] = mapped_column(Integer, default=_now_ms, nullable=False)
 	updated_at: Mapped[int] = mapped_column(Integer, default=_now_ms, nullable=False)
@@ -88,6 +89,9 @@ class ChatTurnRow(Base):
 	tool_calls_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 	structured_output_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 	opaque_state_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+	master_plan_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+	context_paths_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+	usage_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 	status: Mapped[str] = mapped_column(String(24), default="completed", nullable=False)
 	trace_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 	created_at: Mapped[int] = mapped_column(Integer, default=_now_ms, nullable=False)

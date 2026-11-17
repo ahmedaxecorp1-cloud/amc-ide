@@ -223,6 +223,20 @@ export interface INexusChatHistoryItem {
 
 export type NexusTurnRole = 'user' | 'assistant' | 'diagnostic';
 
+export interface INexusSessionSummary {
+	readonly sessionId: string;
+	readonly title: string;
+	readonly activeProvider: NexusProviderId;
+	readonly turnCount: number;
+	readonly createdAt: number;
+	readonly updatedAt: number;
+}
+
+export interface INexusContextAttachment {
+	readonly path: string;
+	readonly label: string;
+}
+
 export interface INexusTurn {
 	readonly id: string;
 	readonly requestId?: string;
@@ -232,6 +246,7 @@ export interface INexusTurn {
 	readonly timestamp: number;
 	readonly content: string;
 	readonly thinking?: string;
+	readonly contextPaths?: readonly string[];
 	readonly masterPlan?: INexusMasterPlanSummary;
 	readonly toolCalls?: readonly INexusToolCallItem[];
 	readonly structuredOutputJson?: string;
@@ -245,7 +260,7 @@ export interface INexusTurn {
 }
 
 export interface INexusBackendHealth {
-	readonly phase: 2 | 3 | 4 | 5;
+	readonly phase: 2 | 3 | 4 | 5 | 6;
 	readonly state: NexusBackendConnectionState;
 	readonly backendSupervisorConfigured: boolean;
 	readonly configuredProviders: readonly NexusProviderId[];
@@ -302,6 +317,7 @@ export interface INexusStartChatStreamArgs {
 	readonly providerId: NexusProviderId;
 	readonly prompt: string;
 	readonly history: readonly INexusChatHistoryItem[];
+	readonly contextPaths?: readonly string[];
 }
 
 export function createEmptySessionUsage(): INexusSessionUsageSummary {

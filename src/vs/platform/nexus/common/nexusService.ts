@@ -19,9 +19,11 @@ import {
 	INexusApprovalRequest,
 	INexusBackendHealth,
 	INexusChatHistoryItem,
+	INexusContextAttachment,
 	INexusExecutionTraceStep,
 	INexusProviderConnectionStatus,
 	INexusProviderDescriptor,
+	INexusSessionSummary,
 	INexusStreamEvent,
 	INexusToolCallItem,
 	INexusTurn,
@@ -34,15 +36,31 @@ import {
 export const INexusService = createDecorator<INexusService>('nexusService');
 
 const NEXUS_ACTIVE_PROVIDER_STORAGE_KEY = 'nexus.activeProvider';
+const NEXUS_SESSIONS_STORAGE_KEY = 'nexus.sessions.v6';
+const NEXUS_ACTIVE_SESSION_STORAGE_KEY = 'nexus.activeSessionId.v6';
+const INTERRUPTED_RESTART_NOTICE = '[Interrupted by application restart — non-idempotent tool calls were not replayed.]';
+
+interface IPersistedSessionRecord {
+	readonly sessionId: string;
+	title: string;
+	providerId: NexusProviderId;
+	readonly createdAt: number;
+	updatedAt: number;
+	turns: INexusTurn[];
+}
 
 export interface INexusService {
 	readonly _serviceBrand: undefined;
 
 	readonly onDidChangeActiveProvider: Event<NexusProviderId>;
 	readonly onDidChangeTurns: Event<readonly INexusTurn[]>;
+	readonly onDidChangeSessions: Event<readonly INexusSessionSummary[]>;
+	readonly onDidChangeContextAttachments: Event<readonly INexusContextAttachment[]>;
 	readonly onDidChangeBackendHealth: Event<INexusBackendHealth>;
 	readonly onDidChangeStreamingState: Event<boolean>;
 	readonly onDidRequestOpenSettings: Event<NexusProviderId | undefined>;
+	readonly onDidRequestOpenFile: Event<{ readonly path: string; readonly line?: number }>;
+	readonly onDidRequestApplyCode: Event<{ readonly code: string; readonly targetPath?: string }>;
 
 	getProviders(): readonly INexusProviderDescriptor[];
 	getActiveProvider(): NexusProviderId;
@@ -55,10 +73,22 @@ export interface INexusService {
 	disconnectProvider(providerId: NexusProviderId): Promise<INexusProviderConnectionStatus>;
 	isStreaming(): boolean;
 	getTurns(): readonly INexusTurn[];
+	getSessions(): readonly INexusSessionSummary[];
+	getActiveSessionId(): string;
+	createNewSession(title?: string): string;
+	switchSession(sessionId: string): void;
+	getContextAttachments(): readonly INexusContextAttachment[];
+	attachContext(path: string, label?: string): boolean;
+	removeContextAttachment(path: string): void;
+	setSearchQuery(query: string): void;
+	getSearchQuery(): string;
 	submitRequest(prompt: string): Promise<void>;
+	retryTurn(turnId?: string): Promise<void>;
 	cancelActiveRequest(): Promise<boolean>;
 	clearSession(): void;
 	openProviderSettings(providerId?: NexusProviderId): void;
+	openWorkspaceFile(path: string, line?: number): void;
+	applyCodeBlock(code: string, targetPath?: string): void;
 	resolveApproval(approvalId: string, decision: NexusApprovalDecision, reason?: string): Promise<INexusApprovalRequest>;
 }
 
@@ -72,6 +102,12 @@ export class NexusClientServiceBase extends Disposable implements INexusService 
 	private readonly _onDidChangeTurns = this._register(new Emitter<readonly INexusTurn[]>());
 	readonly onDidChangeTurns: Event<readonly INexusTurn[]> = this._onDidChangeTurns.event;
 
+	private readonly _onDidChangeSessions = this._register(new Emitter<readonly INexusSessionSummary[]>());
+	readonly onDidChangeSessions: Event<readonly INexusSessionSummary[]> = this._onDidChangeSessions.event;
+
+	private readonly _onDidChangeContextAttachments = this._register(new Emitter<readonly INexusContextAttachment[]>());
+	readonly onDidChangeContextAttachments: Event<readonly INexusContextAttachment[]> = this._onDidChangeContextAttachments.event;
+
 	private readonly _onDidChangeBackendHealth = this._register(new Emitter<INexusBackendHealth>());
 	readonly onDidChangeBackendHealth: Event<INexusBackendHealth> = this._onDidChangeBackendHealth.event;
 
@@ -81,9 +117,18 @@ export class NexusClientServiceBase extends Disposable implements INexusService 
 	private readonly _onDidRequestOpenSettings = this._register(new Emitter<NexusProviderId | undefined>());
 	readonly onDidRequestOpenSettings: Event<NexusProviderId | undefined> = this._onDidRequestOpenSettings.event;
 
+	private readonly _onDidRequestOpenFile = this._register(new Emitter<{ readonly path: string; readonly line?: number }>());
+	readonly onDidRequestOpenFile: Event<{ readonly path: string; readonly line?: number }> = this._onDidRequestOpenFile.event;
+
+	private readonly _onDidRequestApplyCode = this._register(new Emitter<{ readonly code: string; readonly targetPath?: string }>());
+	readonly onDidRequestApplyCode: Event<{ readonly code: string; readonly targetPath?: string }> = this._onDidRequestApplyCode.event;
+
 	private _activeProvider: NexusProviderId;
 	private _sessionId: string = `nexus_${generateUuid()}`;
 	private _turns: INexusTurn[] = [];
+	private _sessions: Map<string, IPersistedSessionRecord> = new Map();
+	private _contextAttachments: INexusContextAttachment[] = [];
+	private _searchQuery = '';
 	private _backendHealth: INexusBackendHealth;
 	private _activeRequestId: string | undefined;
 	private _disposed = false;
@@ -98,8 +143,10 @@ export class NexusClientServiceBase extends Disposable implements INexusService 
 		const storedProvider = this.storageService.get(NEXUS_ACTIVE_PROVIDER_STORAGE_KEY, StorageScope.PROFILE);
 		this._activeProvider = isNexusProviderId(storedProvider) ? storedProvider : 'openai';
 
+		this.restorePersistedSessions();
+
 		this._backendHealth = {
-			phase: 5,
+			phase: 6,
 			state: 'starting',
 			backendSupervisorConfigured: false,
 			configuredProviders: [],
@@ -180,7 +227,7 @@ export class NexusClientServiceBase extends Disposable implements INexusService 
 			const message = error instanceof Error ? redactNexusSecrets(error.message) : localize('nexus.health.ipcError', "Unable to query main-process NEXUS bridge.");
 			this.logService.error('[nexus] Failed to retrieve backend health via IPC', message);
 			const degradedHealth: INexusBackendHealth = {
-				phase: 5,
+				phase: 6,
 				state: 'error',
 				backendSupervisorConfigured: false,
 				configuredProviders: [],
@@ -196,6 +243,98 @@ export class NexusClientServiceBase extends Disposable implements INexusService 
 			}
 			return degradedHealth;
 		}
+	}
+
+	private restorePersistedSessions(): void {
+		const rawSessions = this.storageService.get(NEXUS_SESSIONS_STORAGE_KEY, StorageScope.PROFILE);
+		const storedActiveId = this.storageService.get(NEXUS_ACTIVE_SESSION_STORAGE_KEY, StorageScope.PROFILE);
+		let mutated = false;
+		if (rawSessions) {
+			try {
+				const parsed = JSON.parse(rawSessions) as IPersistedSessionRecord[];
+				if (Array.isArray(parsed)) {
+					for (const rec of parsed) {
+						if (!rec || typeof rec.sessionId !== 'string' || !Array.isArray(rec.turns)) {
+							continue;
+						}
+						const recoveredTurns: INexusTurn[] = rec.turns.map(t => {
+							if (t.status === 'running') {
+								mutated = true;
+								return {
+									...t,
+									status: 'canceled' as const,
+									summary: localize('nexus.turn.interrupted', "Interrupted by Restart"),
+									content: t.content
+										? `${t.content}\n\n${INTERRUPTED_RESTART_NOTICE}`
+										: INTERRUPTED_RESTART_NOTICE
+								};
+							}
+							return t;
+						});
+						this._sessions.set(rec.sessionId, {
+							sessionId: rec.sessionId,
+							title: rec.title || localize('nexus.session.defaultTitle', "New Conversation"),
+							providerId: isNexusProviderId(rec.providerId) ? rec.providerId : this._activeProvider,
+							createdAt: typeof rec.createdAt === 'number' ? rec.createdAt : Date.now(),
+							updatedAt: typeof rec.updatedAt === 'number' ? rec.updatedAt : Date.now(),
+							turns: recoveredTurns
+						});
+					}
+				}
+			} catch {
+				// Ignore corrupted storage
+			}
+		}
+
+		if (storedActiveId && this._sessions.has(storedActiveId)) {
+			this._sessionId = storedActiveId;
+			this._turns = [...(this._sessions.get(storedActiveId)?.turns ?? [])];
+		} else if (this._sessions.size > 0) {
+			const first = Array.from(this._sessions.values()).sort((a, b) => b.updatedAt - a.updatedAt)[0];
+			this._sessionId = first.sessionId;
+			this._turns = [...first.turns];
+		} else {
+			const now = Date.now();
+			this._sessions.set(this._sessionId, {
+				sessionId: this._sessionId,
+				title: localize('nexus.session.defaultTitle', "New Conversation"),
+				providerId: this._activeProvider,
+				createdAt: now,
+				updatedAt: now,
+				turns: []
+			});
+			mutated = true;
+		}
+
+		if (mutated) {
+			this.persistSessions();
+		}
+	}
+
+	private persistSessions(): void {
+		const activeRec = this._sessions.get(this._sessionId);
+		const maxUpdated = Array.from(this._sessions.values()).reduce((acc, s) => Math.max(acc, s.updatedAt), 0);
+		const now = Math.max(Date.now(), maxUpdated + 1);
+		const firstUserTurn = this._turns.find(t => t.role === 'user');
+		const derivedTitle = firstUserTurn
+			? (firstUserTurn.content.length > 48 ? `${firstUserTurn.content.slice(0, 48)}...` : firstUserTurn.content)
+			: (activeRec?.title ?? localize('nexus.session.defaultTitle', "New Conversation"));
+
+		this._sessions.set(this._sessionId, {
+			sessionId: this._sessionId,
+			title: derivedTitle,
+			providerId: this._activeProvider,
+			createdAt: activeRec?.createdAt ?? now,
+			updatedAt: now,
+			turns: [...this._turns]
+		});
+
+		const records = Array.from(this._sessions.values())
+			.sort((a, b) => b.updatedAt - a.updatedAt)
+			.slice(0, 25);
+		this.storageService.store(NEXUS_SESSIONS_STORAGE_KEY, JSON.stringify(records), StorageScope.PROFILE, StorageTarget.USER);
+		this.storageService.store(NEXUS_ACTIVE_SESSION_STORAGE_KEY, this._sessionId, StorageScope.PROFILE, StorageTarget.USER);
+		this._onDidChangeSessions.fire(this.getSessions());
 	}
 
 	async connectProvider(providerId: NexusProviderId, apiKey: string): Promise<INexusProviderConnectionStatus> {
@@ -224,8 +363,119 @@ export class NexusClientServiceBase extends Disposable implements INexusService 
 		return this._turns;
 	}
 
+	getSessions(): readonly INexusSessionSummary[] {
+		return Array.from(this._sessions.values())
+			.sort((a, b) => b.updatedAt - a.updatedAt)
+			.map(rec => ({
+				sessionId: rec.sessionId,
+				title: rec.title,
+				activeProvider: rec.providerId,
+				createdAt: rec.createdAt,
+				updatedAt: rec.updatedAt,
+				turnCount: rec.turns.length
+			}));
+	}
+
+	getActiveSessionId(): string {
+		return this._sessionId;
+	}
+
+	createNewSession(title?: string): string {
+		if (this._activeRequestId) {
+			void this.cancelActiveRequest();
+			this.finishActiveRequest();
+		}
+		this.persistSessions();
+		const newSessionId = `nexus_${generateUuid()}`;
+		const now = Date.now();
+		this._sessionId = newSessionId;
+		this._turns = [];
+		this._sessions.set(newSessionId, {
+			sessionId: newSessionId,
+			title: (title ?? '').trim() || localize('nexus.session.defaultTitle', "New Conversation"),
+			providerId: this._activeProvider,
+			createdAt: now,
+			updatedAt: now,
+			turns: []
+		});
+		this.persistSessions();
+		this._onDidChangeTurns.fire(this.getTurns());
+		return newSessionId;
+	}
+
+	switchSession(sessionId: string): void {
+		if (!sessionId || sessionId === this._sessionId || !this._sessions.has(sessionId)) {
+			return;
+		}
+		if (this._activeRequestId) {
+			void this.cancelActiveRequest();
+			this.finishActiveRequest();
+		}
+		this.persistSessions();
+		const target = this._sessions.get(sessionId)!;
+		this._sessionId = sessionId;
+		this._turns = [...target.turns];
+		this.storageService.store(NEXUS_ACTIVE_SESSION_STORAGE_KEY, this._sessionId, StorageScope.PROFILE, StorageTarget.USER);
+		this._onDidChangeSessions.fire(this.getSessions());
+		this._onDidChangeTurns.fire(this.getTurns());
+	}
+
+	getContextAttachments(): readonly INexusContextAttachment[] {
+		return this._contextAttachments;
+	}
+
+	attachContext(path: string, label?: string): boolean {
+		const cleaned = path.trim().replace(/\\/g, '/');
+		if (!cleaned || cleaned.includes('..') || cleaned.startsWith('/') || /^[a-zA-Z]:/.test(cleaned)) {
+			return false;
+		}
+		const lower = cleaned.toLowerCase();
+		if (lower === '.env' || lower.endsWith('/.env') || lower.includes('credentials.dpapi.json')) {
+			return false;
+		}
+		if (this._contextAttachments.some(a => a.path === cleaned)) {
+			return true;
+		}
+		const item: INexusContextAttachment = {
+			path: cleaned,
+			label: (label ?? cleaned.split('/').pop() ?? cleaned).trim()
+		};
+		this._contextAttachments = [...this._contextAttachments, item];
+		this._onDidChangeContextAttachments.fire(this._contextAttachments);
+		return true;
+	}
+
+	removeContextAttachment(path: string): void {
+		const cleaned = path.trim().replace(/\\/g, '/');
+		const next = this._contextAttachments.filter(a => a.path !== cleaned);
+		if (next.length !== this._contextAttachments.length) {
+			this._contextAttachments = next;
+			this._onDidChangeContextAttachments.fire(this._contextAttachments);
+		}
+	}
+
+	setSearchQuery(query: string): void {
+		const next = query.trim();
+		if (this._searchQuery !== next) {
+			this._searchQuery = next;
+			this._onDidChangeTurns.fire(this.getTurns());
+		}
+	}
+
+	getSearchQuery(): string {
+		return this._searchQuery;
+	}
+
 	openProviderSettings(providerId?: NexusProviderId): void {
 		this._onDidRequestOpenSettings.fire(providerId);
+	}
+
+	openWorkspaceFile(path: string, line?: number): void {
+		this._onDidRequestOpenFile.fire({ path, line });
+	}
+
+	applyCodeBlock(code: string, targetPath?: string): void {
+		this._onDidRequestApplyCode.fire({ code, targetPath });
 	}
 
 	async resolveApproval(approvalId: string, decision: NexusApprovalDecision, reason?: string): Promise<INexusApprovalRequest> {
@@ -246,6 +496,7 @@ export class NexusClientServiceBase extends Disposable implements INexusService 
 					}
 				};
 			});
+			this.persistSessions();
 			this._onDidChangeTurns.fire(this.getTurns());
 		}
 		return updatedApproval;
@@ -277,6 +528,7 @@ export class NexusClientServiceBase extends Disposable implements INexusService 
 		const providerId = this._activeProvider;
 		const history = this.buildHistorySnapshot();
 		const requestId = `req_${generateUuid()}`;
+		const attachedPaths = this._contextAttachments.map(a => a.path);
 
 		const userTurn: INexusTurn = {
 			id: generateUuid(),
@@ -284,7 +536,8 @@ export class NexusClientServiceBase extends Disposable implements INexusService 
 			providerId,
 			timestamp: Date.now(),
 			content: trimmed,
-			status: 'completed'
+			status: 'completed',
+			contextPaths: attachedPaths.length > 0 ? attachedPaths : undefined
 		};
 
 		const assistantTurn: INexusTurn = {
@@ -295,6 +548,7 @@ export class NexusClientServiceBase extends Disposable implements INexusService 
 			timestamp: Date.now(),
 			content: '',
 			status: 'running',
+			contextPaths: attachedPaths.length > 0 ? attachedPaths : undefined,
 			trace: [
 				{
 					id: 'model-routing',
@@ -308,6 +562,7 @@ export class NexusClientServiceBase extends Disposable implements INexusService 
 		this._activeRequestId = requestId;
 		this._onDidChangeStreamingState.fire(true);
 		this._turns = [...this._turns, userTurn, assistantTurn];
+		this.persistSessions();
 		this._onDidChangeTurns.fire(this.getTurns());
 
 		try {
@@ -316,7 +571,8 @@ export class NexusClientServiceBase extends Disposable implements INexusService 
 				sessionId: this._sessionId,
 				providerId,
 				prompt: trimmed,
-				history
+				history,
+				contextPaths: attachedPaths.length > 0 ? attachedPaths : undefined
 			});
 		} catch (error) {
 			const safeMessage = error instanceof Error ? redactNexusSecrets(error.message) : localize('nexus.eval.ipcFailure', "NEXUS backend stream failed to start.");
@@ -331,6 +587,39 @@ export class NexusClientServiceBase extends Disposable implements INexusService 
 					content: safeMessage
 				}));
 			}
+		}
+	}
+
+	async retryTurn(turnId?: string): Promise<void> {
+		if (this._activeRequestId) {
+			return;
+		}
+		let userPrompt: string | undefined;
+		if (turnId) {
+			const idx = this._turns.findIndex(t => t.id === turnId);
+			if (idx !== -1) {
+				if (this._turns[idx].role === 'user') {
+					userPrompt = this._turns[idx].content;
+				} else {
+					for (let i = idx - 1; i >= 0; i--) {
+						if (this._turns[i].role === 'user') {
+							userPrompt = this._turns[i].content;
+							break;
+						}
+					}
+				}
+			}
+		}
+		if (!userPrompt) {
+			for (let i = this._turns.length - 1; i >= 0; i--) {
+				if (this._turns[i].role === 'user') {
+					userPrompt = this._turns[i].content;
+					break;
+				}
+			}
+		}
+		if (userPrompt) {
+			await this.submitRequest(userPrompt);
 		}
 	}
 
@@ -353,11 +642,20 @@ export class NexusClientServiceBase extends Disposable implements INexusService 
 			this.finishActiveRequest();
 		}
 		const previousSessionId = this._sessionId;
+		this._sessions.delete(previousSessionId);
 		this._sessionId = `nexus_${generateUuid()}`;
-		if (this._turns.length > 0) {
-			this._turns = [];
-			this._onDidChangeTurns.fire(this.getTurns());
-		}
+		const now = Date.now();
+		this._turns = [];
+		this._sessions.set(this._sessionId, {
+			sessionId: this._sessionId,
+			title: localize('nexus.session.defaultTitle', "New Conversation"),
+			providerId: this._activeProvider,
+			createdAt: now,
+			updatedAt: now,
+			turns: []
+		});
+		this.persistSessions();
+		this._onDidChangeTurns.fire(this.getTurns());
 		void this.bridge.clearBackendSession(previousSessionId).then(() => this.refreshBackendHealth()).catch(err => {
 			this.logService.warn('[nexus] Failed to clear backend session:', err instanceof Error ? redactNexusSecrets(err.message) : String(err));
 		});
@@ -378,6 +676,7 @@ export class NexusClientServiceBase extends Disposable implements INexusService 
 		const updated = [...this._turns];
 		updated[index] = updater(updated[index]);
 		this._turns = updated;
+		this.persistSessions();
 		this._onDidChangeTurns.fire(this.getTurns());
 	}
 

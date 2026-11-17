@@ -441,7 +441,7 @@ export class NexusBackendSupervisor extends Disposable {
 		const providers = raw.providers.map(mapProviderStatus);
 		const configuredProviders = providers.filter(p => p.connected).map(p => p.providerId);
 		return {
-			phase: 5,
+			phase: 6,
 			state: 'connected',
 			backendSupervisorConfigured: true,
 			configuredProviders,
@@ -521,6 +521,7 @@ export class NexusBackendSupervisor extends Disposable {
 			session_id: args.sessionId,
 			provider_id: args.providerId,
 			prompt: args.prompt,
+			context_paths: args.contextPaths ?? [],
 			history: args.history.map(item => ({
 				role: item.role,
 				content: item.content,

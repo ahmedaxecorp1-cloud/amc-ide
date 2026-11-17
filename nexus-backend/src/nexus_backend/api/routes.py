@@ -64,6 +64,14 @@ class ExecuteToolApiRequest(BaseModel):
 	specialist_version: str | None = None
 
 
+class UpsertSessionRequest(BaseModel):
+	"""Payload accepted by POST /v1/sessions."""
+
+	session_id: str
+	active_provider: ProviderId = "openai"
+	title: str | None = None
+
+
 class CreateSpecialistRequest(BaseModel):
 	"""Payload accepted by POST /v1/specialists/create."""
 
@@ -122,7 +130,7 @@ def create_app(gateway: ModelGateway, auth_verifier: SessionAuthVerifier) -> Fas
 		statuses = await gateway.get_all_statuses()
 		usage = await gateway.get_usage_summary()
 		return {
-			"phase": 5,
+			"phase": 6,
 			"status": "connected",
 			"version": __version__,
 			"providers": [s.model_dump() for s in statuses],
@@ -325,7 +333,28 @@ def create_app(gateway: ModelGateway, auth_verifier: SessionAuthVerifier) -> Fas
 				reason=body.reason,
 			)
 		except ValueError as exc:
-			raise HTTPException(status_code=404, detail=str(exc)) from exc
+			code = 409 if "already resolved" in str(exc) else 404
+			raise HTTPException(status_code=code, detail=str(exc)) from exc
+
+	@app.get("/v1/sessions", dependencies=auth_dep)
+	async def list_sessions() -> list[dict[str, Any]]:
+		return await gateway.db.list_sessions()
+
+	@app.post("/v1/sessions", dependencies=auth_dep)
+	async def upsert_session(body: UpsertSessionRequest) -> dict[str, Any]:
+		return await gateway.db.ensure_session(
+			body.session_id,
+			body.active_provider,
+			title=body.title,
+		)
+
+	@app.get("/v1/sessions/search", dependencies=auth_dep)
+	async def search_sessions(q: str = "", session_id: str | None = None) -> list[dict[str, Any]]:
+		return await gateway.db.search_turns(q, session_id=session_id)
+
+	@app.post("/v1/recovery/restart-check", dependencies=auth_dep)
+	async def trigger_restart_recovery() -> dict[str, int]:
+		return await gateway.db.recover_interrupted_executions()
 
 	@app.get("/v1/master/runs/{run_id}", dependencies=auth_dep)
 	async def get_master_run(run_id: str) -> dict[str, Any]:

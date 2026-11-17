@@ -436,4 +436,51 @@ suite('NexusService', () => {
 		service.clearSession();
 		assert.strictEqual(service.getTurns().length, 0);
 	});
+
+	test('supports multi-session switching, context attachments, retry, and restart recovery without replaying interrupted streams', async () => {
+		const { service, bridge, storage } = createHarness();
+		await service.connectProvider('openai', 'sk-proj-phase6key1234567890');
+
+		// Context attachments enforce workspace boundaries and block secret files
+		assert.strictEqual(service.attachContext('../outside.py'), false);
+		assert.strictEqual(service.attachContext('.env'), false);
+		assert.strictEqual(service.attachContext('src/app.py'), true);
+		assert.strictEqual(service.getContextAttachments().length, 1);
+
+		const firstSessionId = service.getActiveSessionId();
+		await service.submitRequest('First session request');
+		await new Promise(resolve => setTimeout(resolve, 25));
+		assert.strictEqual(service.getTurns().length, 2);
+		assert.deepStrictEqual(service.getTurns()[0].contextPaths, ['src/app.py']);
+
+		// Create second session and switch between sessions
+		const secondSessionId = service.createNewSession('Second Session');
+		assert.notStrictEqual(secondSessionId, firstSessionId);
+		assert.strictEqual(service.getTurns().length, 0);
+		assert.strictEqual(service.getSessions().length, 2);
+
+		service.switchSession(firstSessionId);
+		assert.strictEqual(service.getActiveSessionId(), firstSessionId);
+		assert.strictEqual(service.getTurns().length, 2);
+
+		// Retry / Regenerate turn
+		await service.retryTurn(service.getTurns()[1].id);
+		await new Promise(resolve => setTimeout(resolve, 25));
+		assert.strictEqual(service.getTurns().length, 4);
+
+		// Simulate interrupted running turn followed by IDE restart using the same storageService
+		bridge.slowMode = true;
+		await service.submitRequest('Interrupted streaming turn');
+		assert.strictEqual(service.getTurns()[service.getTurns().length - 1].status, 'running');
+
+		const serverChannel2 = new NexusMainChannel(bridge);
+		const client2 = new NexusChannelClient(new InMemoryServerChannelClient(serverChannel2));
+		const logService2 = store.add(new NullLogService());
+		const restartedService = store.add(new NexusClientServiceBase(client2, storage, logService2));
+
+		const recoveredTurns = restartedService.getTurns();
+		const lastRecovered = recoveredTurns[recoveredTurns.length - 1];
+		assert.strictEqual(lastRecovered.status, 'canceled');
+		assert.strictEqual(lastRecovered.content.includes('non-idempotent tool calls were not replayed'), true);
+	});
 });

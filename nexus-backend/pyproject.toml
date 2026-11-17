@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nexus-backend"
-version = "0.5.0"
-description = "Supervised local FastAPI backend, Model Gateway, Master Agent, Dynamic Agent Factory, and Autonomous Execution Engine for NEXUS IDE"
+version = "0.6.0"
+description = "Supervised local FastAPI backend, Model Gateway, Master Agent, Dynamic Agent Factory, Autonomous Execution Engine, and Unified Chat Persistence for NEXUS IDE"
 requires-python = ">=3.12"
 dependencies = [
 	"fastapi>=0.115.0",

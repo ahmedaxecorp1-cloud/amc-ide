@@ -12,10 +12,12 @@ import { Disposable, DisposableStore } from '../../../../base/common/lifecycle.j
 import { ThemeIcon } from '../../../../base/common/themables.js';
 import { localize } from '../../../../nls.js';
 import { INexusService } from '../../../../platform/nexus/common/nexusService.js';
-import { getNexusProviderDescriptor, INexusBackendHealth, INexusTurn, isNexusProviderId } from '../../../../platform/nexus/common/nexusTypes.js';
+import { getNexusProviderDescriptor, INexusBackendHealth, INexusContextAttachment, INexusSessionSummary, INexusTurn, isNexusProviderId } from '../../../../platform/nexus/common/nexusTypes.js';
 import { nexusClearIcon, nexusSendIcon, nexusSettingsIcon, nexusStopIcon, nexusViewIcon } from './nexusIcons.js';
 import { NexusProviderSettingsWidget } from './nexusProviderSettingsWidget.js';
 import { NexusTraceWidget } from './nexusTraceWidget.js';
+
+const MAX_WINDOWED_TURNS = 20;
 
 export class NexusChatWidget extends Disposable {
 
@@ -24,15 +26,24 @@ export class NexusChatWidget extends Disposable {
 	private readonly settingsToggleBtn: HTMLButtonElement;
 	private readonly providerSelectEl: HTMLSelectElement;
 	private readonly routingNoteEl: HTMLElement;
+	private readonly sessionSwitcherEl: HTMLElement;
+	private readonly newSessionBtnEl: HTMLButtonElement;
+	private readonly searchInputEl: HTMLInputElement;
 	private readonly settingsWidget: NexusProviderSettingsWidget;
 	private readonly streamElement: HTMLElement;
+	private readonly contextInputEl: HTMLInputElement;
+	private readonly attachBtnEl: HTMLButtonElement;
+	private readonly contextChipsEl: HTMLElement;
 	private readonly composerInputEl: HTMLTextAreaElement;
 	private readonly composerHintEl: HTMLElement;
 	private readonly clearButtonEl: HTMLButtonElement;
 	private readonly stopButtonEl: HTMLButtonElement;
 	private readonly sendButtonEl: HTMLButtonElement;
 	private readonly turnDisposables = this._register(new DisposableStore());
+	private readonly sessionDisposables = this._register(new DisposableStore());
+	private readonly contextDisposables = this._register(new DisposableStore());
 	private readonly expandedTraceTurnIds = new Set<string>();
+	private showAllHistory = false;
 	private submitting = false;
 
 	constructor(
@@ -75,6 +86,22 @@ export class NexusChatWidget extends Disposable {
 
 		this.routingNoteEl = append(header, $('.nexus-routing-note'));
 
+		const sessionBar = append(header, $('.nexus-session-bar'));
+		this.sessionSwitcherEl = append(sessionBar, $('.nexus-session-switcher', {
+			role: 'tablist',
+			'aria-label': localize('nexus.chat.sessionsAriaLabel', "Conversations")
+		}));
+		this.newSessionBtnEl = append(sessionBar, $('button.nexus-new-session-btn', {
+			type: 'button',
+			title: localize('nexus.chat.newSessionTitle', "Start New Conversation")
+		}, localize('nexus.chat.newSessionBtn', "+ New"))) as HTMLButtonElement;
+
+		this.searchInputEl = append(sessionBar, $('input.nexus-search-input', {
+			type: 'search',
+			placeholder: localize('nexus.chat.searchPlaceholder', "Search turns..."),
+			'aria-label': localize('nexus.chat.searchAriaLabel', "Search conversation")
+		})) as HTMLInputElement;
+
 		this.settingsWidget = this._register(new NexusProviderSettingsWidget(
 			this.rootElement,
 			this.nexusService,
@@ -90,6 +117,19 @@ export class NexusChatWidget extends Disposable {
 		}));
 
 		const composer = append(this.rootElement, $('.nexus-chat-composer'));
+		const contextBar = append(composer, $('.nexus-context-bar'));
+		const contextControls = append(contextBar, $('.nexus-context-controls'));
+		this.contextInputEl = append(contextControls, $('input.nexus-context-input', {
+			type: 'text',
+			placeholder: localize('nexus.chat.contextPlaceholder', "Attach workspace file (e.g. src/app.ts)..."),
+			'aria-label': localize('nexus.chat.contextAriaLabel', "Workspace file path to attach")
+		})) as HTMLInputElement;
+		this.attachBtnEl = append(contextControls, $('button.nexus-attach-btn', {
+			type: 'button',
+			title: localize('nexus.chat.attachBtnTitle', "Attach Workspace File")
+		}, localize('nexus.chat.attachBtn', "+ Attach File"))) as HTMLButtonElement;
+		this.contextChipsEl = append(contextBar, $('.nexus-context-chips'));
+
 		this.composerInputEl = append(composer, $('textarea.nexus-composer-input', {
 			rows: '3',
 			placeholder: localize('nexus.chat.inputPlaceholder', "Ask NEXUS (Gateway selects eligible model automatically)...")
@@ -127,6 +167,8 @@ export class NexusChatWidget extends Disposable {
 		this.syncProviderState();
 		this.syncHealthState(this.nexusService.getBackendHealth());
 		this.syncStreamingControls(this.nexusService.isStreaming());
+		this.renderSessionSwitcher(this.nexusService.getSessions());
+		this.renderContextAttachments(this.nexusService.getContextAttachments());
 		this.renderTurns(this.nexusService.getTurns());
 	}
 
@@ -141,6 +183,28 @@ export class NexusChatWidget extends Disposable {
 			}
 		}));
 
+		this._register(addDisposableListener(this.newSessionBtnEl, EventType.CLICK, () => {
+			this.expandedTraceTurnIds.clear();
+			this.showAllHistory = false;
+			this.nexusService.createNewSession();
+		}));
+
+		this._register(addDisposableListener(this.searchInputEl, EventType.INPUT, () => {
+			this.nexusService.setSearchQuery(this.searchInputEl.value);
+		}));
+
+		this._register(addDisposableListener(this.attachBtnEl, EventType.CLICK, () => {
+			this.handleAttachContext();
+		}));
+
+		this._register(addDisposableListener(this.contextInputEl, EventType.KEY_DOWN, (e: KeyboardEvent) => {
+			const keyEvent = new StandardKeyboardEvent(e);
+			if (keyEvent.keyCode === KeyCode.Enter) {
+				e.preventDefault();
+				this.handleAttachContext();
+			}
+		}));
+
 		this._register(addDisposableListener(this.sendButtonEl, EventType.CLICK, () => {
 			void this.handleSubmit();
 		}));
@@ -151,6 +215,7 @@ export class NexusChatWidget extends Disposable {
 
 		this._register(addDisposableListener(this.clearButtonEl, EventType.CLICK, () => {
 			this.expandedTraceTurnIds.clear();
+			this.showAllHistory = false;
 			this.nexusService.clearSession();
 		}));
 
@@ -172,9 +237,18 @@ export class NexusChatWidget extends Disposable {
 			}
 		}));
 
+		this._register(this.nexusService.onDidChangeSessions(sessions => {
+			this.renderSessionSwitcher(sessions);
+		}));
+
+		this._register(this.nexusService.onDidChangeContextAttachments(attachments => {
+			this.renderContextAttachments(attachments);
+		}));
+
 		this._register(this.nexusService.onDidChangeTurns(turns => {
 			if (turns.length === 0) {
 				this.expandedTraceTurnIds.clear();
+				this.showAllHistory = false;
 			}
 			this.renderTurns(turns);
 		}));
@@ -194,6 +268,66 @@ export class NexusChatWidget extends Disposable {
 		this._register(this.nexusService.onDidRequestOpenSettings(providerId => {
 			this.settingsWidget.setExpanded(true, providerId ?? this.nexusService.getActiveProvider());
 		}));
+	}
+
+	private handleAttachContext(): void {
+		const rawPath = this.contextInputEl.value.trim();
+		if (!rawPath) {
+			return;
+		}
+		if (this.nexusService.attachContext(rawPath)) {
+			this.contextInputEl.value = '';
+		}
+	}
+
+	private renderSessionSwitcher(sessions: readonly INexusSessionSummary[]): void {
+		this.sessionDisposables.clear();
+		clearNode(this.sessionSwitcherEl);
+		const activeSessionId = this.nexusService.getActiveSessionId();
+
+		for (const sess of sessions.slice(0, 6)) {
+			const isActive = sess.sessionId === activeSessionId;
+			const pill = append(this.sessionSwitcherEl, $('button.nexus-session-pill', {
+				type: 'button',
+				role: 'tab',
+				'aria-selected': isActive ? 'true' : 'false',
+				title: `${sess.title} (${sess.turnCount} turns)`
+			}, sess.title)) as HTMLButtonElement;
+			pill.dataset.sessionId = sess.sessionId;
+			if (isActive) {
+				pill.classList.add('is-active');
+			}
+			this.sessionDisposables.add(addDisposableListener(pill, EventType.CLICK, () => {
+				this.showAllHistory = false;
+				this.nexusService.switchSession(sess.sessionId);
+			}));
+		}
+	}
+
+	private renderContextAttachments(attachments: readonly INexusContextAttachment[]): void {
+		this.contextDisposables.clear();
+		clearNode(this.contextChipsEl);
+		this.contextChipsEl.hidden = attachments.length === 0;
+
+		for (const att of attachments) {
+			const chip = append(this.contextChipsEl, $('.nexus-context-chip'));
+			const openBtn = append(chip, $('button.nexus-context-chip-label', {
+				type: 'button',
+				title: localize('nexus.chat.openAttachedFile', "Open {0}", att.path)
+			}, att.path)) as HTMLButtonElement;
+			const removeBtn = append(chip, $('button.nexus-context-chip-remove', {
+				type: 'button',
+				'aria-label': localize('nexus.chat.removeAttachment', "Remove {0}", att.path),
+				title: localize('nexus.chat.removeAttachment', "Remove {0}", att.path)
+			}, '×')) as HTMLButtonElement;
+
+			this.contextDisposables.add(addDisposableListener(openBtn, EventType.CLICK, () => {
+				this.nexusService.openWorkspaceFile(att.path);
+			}));
+			this.contextDisposables.add(addDisposableListener(removeBtn, EventType.CLICK, () => {
+				this.nexusService.removeContextAttachment(att.path);
+			}));
+		}
 	}
 
 	private async handleSubmit(): Promise<void> {
@@ -284,6 +418,7 @@ export class NexusChatWidget extends Disposable {
 	}
 
 	private renderTurns(turns: readonly INexusTurn[]): void {
+		const wasNearBottom = (this.streamElement.scrollHeight - this.streamElement.scrollTop - this.streamElement.clientHeight) <= 80;
 		this.turnDisposables.clear();
 		clearNode(this.streamElement);
 
@@ -325,12 +460,55 @@ export class NexusChatWidget extends Disposable {
 			return;
 		}
 
-		for (const turn of turns) {
+		const query = this.nexusService.getSearchQuery().toLowerCase();
+		const filteredTurns = query
+			? turns.filter(t =>
+				t.content.toLowerCase().includes(query) ||
+				(t.modelId && t.modelId.toLowerCase().includes(query)) ||
+				(t.summary && t.summary.toLowerCase().includes(query)) ||
+				(t.masterPlan && t.masterPlan.desiredOutcome.toLowerCase().includes(query))
+			)
+			: turns;
+
+		if (filteredTurns.length === 0) {
+			const noMatch = append(this.streamElement, $('.nexus-search-empty'));
+			append(noMatch, $('p', undefined, localize('nexus.search.noMatches', "No conversation turns match \"{0}\".", this.nexusService.getSearchQuery())));
+			return;
+		}
+
+		const visibleTurns = (!this.showAllHistory && filteredTurns.length > MAX_WINDOWED_TURNS)
+			? filteredTurns.slice(filteredTurns.length - MAX_WINDOWED_TURNS)
+			: filteredTurns;
+
+		if (!this.showAllHistory && filteredTurns.length > MAX_WINDOWED_TURNS) {
+			const hiddenCount = filteredTurns.length - visibleTurns.length;
+			const windowBtn = append(this.streamElement, $('button.nexus-history-window-btn', {
+				type: 'button'
+			}, localize('nexus.history.loadOlder', "Showing recent {0} of {1} turns — Load {2} earlier turns", visibleTurns.length, filteredTurns.length, hiddenCount))) as HTMLButtonElement;
+			this.turnDisposables.add(addDisposableListener(windowBtn, EventType.CLICK, () => {
+				this.showAllHistory = true;
+				this.renderTurns(this.nexusService.getTurns());
+			}));
+		}
+
+		for (const turn of visibleTurns) {
 			const providerLabel = getNexusProviderDescriptor(turn.providerId).label;
 			if (turn.role === 'user') {
 				const userCard = append(this.streamElement, $('.nexus-turn.nexus-turn-user'));
 				const meta = append(userCard, $('.nexus-turn-meta'));
 				append(meta, $('span', undefined, localize('nexus.turn.userHeader', "You · {0}", providerLabel)));
+				if (turn.contextPaths && turn.contextPaths.length > 0) {
+					const ctxRow = append(userCard, $('.nexus-turn-context-chips'));
+					for (const cp of turn.contextPaths) {
+						const pill = append(ctxRow, $('button.nexus-file-ref-pill', {
+							type: 'button',
+							title: localize('nexus.turn.openContextFile', "Open {0}", cp)
+						}, cp)) as HTMLButtonElement;
+						this.turnDisposables.add(addDisposableListener(pill, EventType.CLICK, () => {
+							this.nexusService.openWorkspaceFile(cp);
+						}));
+					}
+				}
 				append(userCard, $('p.nexus-turn-content', undefined, turn.content));
 			} else if (turn.role === 'assistant') {
 				const status = turn.status ?? 'completed';
@@ -344,10 +522,20 @@ export class NexusChatWidget extends Disposable {
 					append(leftMeta, $('span.nexus-model-badge', undefined, turn.modelId));
 				}
 
+				const rightMeta = append(meta, $('.nexus-turn-meta-right'));
 				if (turn.status === 'running') {
-					append(meta, $('span.nexus-turn-state.is-streaming', undefined, localize('nexus.turn.streamingState', "Streaming...")));
-				} else if (status === 'canceled') {
-					append(meta, $('span.nexus-turn-state.is-canceled', undefined, localize('nexus.turn.canceledState', "Canceled")));
+					append(rightMeta, $('span.nexus-turn-state.is-streaming', undefined, localize('nexus.turn.streamingState', "Streaming...")));
+				} else {
+					if (status === 'canceled') {
+						append(rightMeta, $('span.nexus-turn-state.is-canceled', undefined, localize('nexus.turn.canceledState', "Canceled")));
+					}
+					const retryBtn = append(rightMeta, $('button.nexus-retry-btn', {
+						type: 'button',
+						title: localize('nexus.turn.regenerateTitle', "Regenerate response")
+					}, localize('nexus.turn.retryBtn', "Retry"))) as HTMLButtonElement;
+					this.turnDisposables.add(addDisposableListener(retryBtn, EventType.CLICK, () => {
+						void this.nexusService.retryTurn(turn.id);
+					}));
 				}
 
 				if (turn.masterPlan) {
@@ -363,6 +551,15 @@ export class NexusChatWidget extends Disposable {
 					append(badgeRow, $('span.nexus-plan-status', undefined, plan.verificationStatus));
 
 					append(planBox, $('.nexus-plan-outcome', undefined, plan.desiredOutcome));
+
+					if (plan.acceptanceCriteria && plan.acceptanceCriteria.length > 0) {
+						const analysisDetails = append(planBox, $('details.nexus-plan-analysis-details'));
+						append(analysisDetails, $('summary.nexus-plan-analysis-summary', undefined, localize('nexus.plan.analysisSummary', "Request Analysis & Acceptance Criteria ({0})", plan.acceptanceCriteria.length)));
+						const critList = append(analysisDetails, $('ul.nexus-plan-criteria-list'));
+						for (const crit of plan.acceptanceCriteria) {
+							append(critList, $('li', undefined, crit));
+						}
+					}
 
 					if (plan.tasks.length > 0) {
 						const taskList = append(planBox, $('.nexus-dag-task-list'));
@@ -416,6 +613,19 @@ export class NexusChatWidget extends Disposable {
 									append(evHeader, $('span.nexus-tool-evidence-id', undefined, ev.toolId));
 									append(evHeader, $('span.nexus-tool-evidence-status', undefined, ev.status));
 									append(evHeader, $('span.nexus-tool-evidence-summary', undefined, ev.summary));
+
+									if (ev.modifiedFiles && ev.modifiedFiles.length > 0) {
+										const modRow = append(evRow, $('.nexus-modified-files'));
+										for (const mf of ev.modifiedFiles) {
+											const fileBtn = append(modRow, $('button.nexus-file-ref-pill', {
+												type: 'button',
+												title: localize('nexus.plan.openModifiedFile', "Open {0}", mf)
+											}, mf)) as HTMLButtonElement;
+											this.turnDisposables.add(addDisposableListener(fileBtn, EventType.CLICK, () => {
+												this.nexusService.openWorkspaceFile(mf);
+											}));
+										}
+									}
 
 									if (ev.testSummary) {
 										const ts = ev.testSummary;
@@ -511,7 +721,8 @@ export class NexusChatWidget extends Disposable {
 				}
 
 				if (turn.content) {
-					append(assistantCard, $('.nexus-turn-content', undefined, turn.content));
+					const contentBox = append(assistantCard, $('.nexus-turn-content'));
+					this.renderSafeMarkdownContent(contentBox, turn.content, turn.contextPaths?.[0]);
 				} else if (status === 'running') {
 					append(assistantCard, $('.nexus-turn-content.is-waiting', undefined, localize('nexus.turn.waitingOutput', "Connecting to {0}...", providerLabel)));
 				}
@@ -570,7 +781,15 @@ export class NexusChatWidget extends Disposable {
 				const badgeIcon = append(badge, $('span'));
 				badgeIcon.className = ThemeIcon.asClassName(status === 'failed' ? Codicon.error : Codicon.shield);
 				append(badge, $('span', undefined, turn.summary ?? localize('nexus.turn.defaultSummary', "Gateway Diagnostic")));
-				append(meta, $('span', undefined, providerLabel));
+				const rightDiag = append(meta, $('.nexus-turn-meta-right'));
+				append(rightDiag, $('span', undefined, providerLabel));
+				const retryBtn = append(rightDiag, $('button.nexus-retry-btn', {
+					type: 'button',
+					title: localize('nexus.turn.retryTitle', "Retry request")
+				}, localize('nexus.turn.retryBtn', "Retry"))) as HTMLButtonElement;
+				this.turnDisposables.add(addDisposableListener(retryBtn, EventType.CLICK, () => {
+					void this.nexusService.retryTurn(turn.id);
+				}));
 
 				append(diagnosticCard, $('p.nexus-turn-content', undefined, turn.content));
 
@@ -601,7 +820,119 @@ export class NexusChatWidget extends Disposable {
 			}
 		}
 
-		this.streamElement.scrollTop = this.streamElement.scrollHeight;
+		if (wasNearBottom) {
+			this.streamElement.scrollTop = this.streamElement.scrollHeight;
+		}
+	}
+
+	private renderSafeMarkdownContent(container: HTMLElement, markdown: string, defaultTargetPath?: string): void {
+		const fenceRegex = /```([a-zA-Z0-9_-]*)\r?\n([\s\S]*?)```/g;
+		let lastIndex = 0;
+		let match: RegExpExecArray | null;
+
+		while ((match = fenceRegex.exec(markdown)) !== null) {
+			if (match.index > lastIndex) {
+				this.renderMarkdownTextBlock(container, markdown.slice(lastIndex, match.index));
+			}
+			const lang = (match[1] || 'text').trim();
+			const code = match[2].replace(/\r?\n$/, '');
+			this.renderCodeBlock(container, lang, code, defaultTargetPath);
+			lastIndex = fenceRegex.lastIndex;
+		}
+
+		if (lastIndex < markdown.length) {
+			this.renderMarkdownTextBlock(container, markdown.slice(lastIndex));
+		}
+	}
+
+	private renderMarkdownTextBlock(container: HTMLElement, text: string): void {
+		const lines = text.split(/\r?\n/);
+		let currentList: HTMLElement | undefined;
+
+		for (const rawLine of lines) {
+			const trimmed = rawLine.trim();
+			if (!trimmed) {
+				currentList = undefined;
+				continue;
+			}
+			if (trimmed.startsWith('### ') || trimmed.startsWith('## ') || trimmed.startsWith('# ')) {
+				currentList = undefined;
+				const headingText = trimmed.replace(/^#{1,3}\s+/, '');
+				const headingEl = append(container, $('h4.nexus-md-heading'));
+				this.renderInlineSegments(headingEl, headingText);
+			} else if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
+				if (!currentList) {
+					currentList = append(container, $('ul.nexus-md-list'));
+				}
+				const li = append(currentList, $('li.nexus-md-list-item'));
+				this.renderInlineSegments(li, trimmed.slice(2));
+			} else {
+				currentList = undefined;
+				const p = append(container, $('p.nexus-md-paragraph'));
+				this.renderInlineSegments(p, rawLine);
+			}
+		}
+	}
+
+	private renderInlineSegments(parent: HTMLElement, text: string): void {
+		const inlineCodeRegex = /`([^`]+)`/g;
+		let lastIdx = 0;
+		let match: RegExpExecArray | null;
+
+		while ((match = inlineCodeRegex.exec(text)) !== null) {
+			if (match.index > lastIdx) {
+				append(parent, $('span', undefined, text.slice(lastIdx, match.index)));
+			}
+			const token = match[1].trim();
+			const fileMatch = /^([a-zA-Z0-9_./-]+\.[a-zA-Z0-9]{1,8})(?::(\d+))?$/.exec(token);
+			if (fileMatch && !token.includes('..')) {
+				const filePath = fileMatch[1];
+				const lineNum = fileMatch[2] ? parseInt(fileMatch[2], 10) : undefined;
+				const fileBtn = append(parent, $('button.nexus-file-ref-pill', {
+					type: 'button',
+					title: localize('nexus.md.openFileRef', "Open {0}", token)
+				}, token)) as HTMLButtonElement;
+				this.turnDisposables.add(addDisposableListener(fileBtn, EventType.CLICK, () => {
+					this.nexusService.openWorkspaceFile(filePath, lineNum);
+				}));
+			} else {
+				append(parent, $('code.nexus-inline-code', undefined, token));
+			}
+			lastIdx = inlineCodeRegex.lastIndex;
+		}
+
+		if (lastIdx < text.length) {
+			append(parent, $('span', undefined, text.slice(lastIdx)));
+		}
+	}
+
+	private renderCodeBlock(container: HTMLElement, language: string, code: string, targetPath?: string): void {
+		const block = append(container, $('.nexus-code-block'));
+		const header = append(block, $('.nexus-code-header'));
+		append(header, $('span.nexus-code-lang', undefined, language));
+
+		const actions = append(header, $('.nexus-code-actions'));
+		const copyBtn = append(actions, $('button.nexus-code-copy-btn', {
+			type: 'button',
+			title: localize('nexus.code.copyTitle', "Copy code block to clipboard")
+		}, localize('nexus.code.copyBtn', "Copy"))) as HTMLButtonElement;
+		const applyBtn = append(actions, $('button.nexus-code-apply-btn', {
+			type: 'button',
+			title: localize('nexus.code.applyTitle', "Apply code block to workspace file")
+		}, localize('nexus.code.applyBtn', "Apply"))) as HTMLButtonElement;
+
+		this.turnDisposables.add(addDisposableListener(copyBtn, EventType.CLICK, () => {
+			void navigator.clipboard?.writeText(code).catch(() => { /* ignore clipboard errors in headless environments */ });
+			copyBtn.textContent = localize('nexus.code.copiedBtn', "Copied");
+		}));
+
+		this.turnDisposables.add(addDisposableListener(applyBtn, EventType.CLICK, () => {
+			this.nexusService.applyCodeBlock(code, targetPath);
+			applyBtn.textContent = localize('nexus.code.appliedBtn', "Applied");
+		}));
+
+		const pre = append(block, $('pre.nexus-code-pre'));
+		append(pre, $('code.nexus-code-content', undefined, code));
 	}
 
 	private appendFact(container: HTMLElement, icon: ThemeIcon, text: string): void {

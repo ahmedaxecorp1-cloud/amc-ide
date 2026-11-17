@@ -243,7 +243,11 @@ class ModelGateway:
 		if current_task is not None:
 			self._active_tasks[request.request_id] = current_task
 
-		await self.db.ensure_session(request.session_id, request.provider_id)
+		await self.db.ensure_session(
+			request.session_id,
+			request.provider_id,
+			title=request.prompt.splitlines()[0][:80] if request.prompt else None,
+		)
 		user_turn_id = f"user_{uuid.uuid4().hex[:12]}"
 		assistant_turn_id = f"asst_{uuid.uuid4().hex[:12]}"
 		await self.db.save_turn(
@@ -253,6 +257,7 @@ class ModelGateway:
 			provider_id=request.provider_id,
 			model_id=None,
 			content=request.prompt,
+			context_paths=request.context_paths,
 			status="completed",
 		)
 
@@ -360,18 +365,19 @@ class ModelGateway:
 				step_status=dag_status,  # type: ignore[arg-type]
 				step_detail=dag_step["detail"],
 			)
+			ui_plan_final = self.master_agent.to_ui_plan_summary(
+				plan,
+				report.tasks,
+				report.verification,
+				pending_approvals=[a.model_dump() for a in run_approvals],
+			)
 			yield StreamEvent(
 				type="master_plan",
 				request_id=request.request_id,
 				session_id=request.session_id,
 				provider_id=request.provider_id,
 				model_id=report.primary_model_id,
-				master_plan=self.master_agent.to_ui_plan_summary(
-					plan,
-					report.tasks,
-					report.verification,
-					pending_approvals=[a.model_dump() for a in run_approvals],
-				),
+				master_plan=ui_plan_final,
 			)
 
 			if report.verification.status == "paused_approval_gate":
@@ -391,6 +397,8 @@ class ModelGateway:
 					provider_id=request.provider_id,
 					model_id=report.primary_model_id,
 					content="".join(collected_text),
+					master_plan=ui_plan_final,
+					context_paths=request.context_paths,
 					status="blocked",
 					trace=trace_steps,
 				)
@@ -568,6 +576,9 @@ class ModelGateway:
 				tool_calls=collected_tool_calls or None,
 				structured_output_json=collected_structured,
 				opaque_state=collected_opaque or None,
+				master_plan=ui_plan_final,
+				context_paths=request.context_paths,
+				usage=final_usage.model_dump() if final_usage else None,
 				status="completed",
 				trace=trace_steps,
 			)
