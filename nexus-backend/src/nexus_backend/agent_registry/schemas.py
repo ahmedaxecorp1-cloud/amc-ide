@@ -31,7 +31,12 @@ SpecialistRole = Literal[
 AgentLifecycleState = Literal["builtin", "permanent", "temporary"]
 AgentStatus = Literal["draft", "active", "deprecated", "retired"]
 AgentProvenance = Literal["builtin_catalog", "dynamic_model_gateway", "dynamic_synthesized", "custom_registered"]
-SpecialistExecutionMode = Literal["model_only_phase4", "awaiting_phase5_tools", "contract_staging"]
+SpecialistExecutionMode = Literal[
+	"model_only_phase4",
+	"awaiting_phase5_tools",
+	"autonomous_phase5",
+	"contract_staging",
+]
 
 
 class SpecialistCapabilityRequirements(BaseModel):
@@ -164,6 +169,9 @@ class TaskAssignmentInput(BaseModel):
 	dependency_summaries: dict[str, str] = Field(default_factory=dict)
 	bounded_context: str = ""
 	acceptance_criteria: list[str] = Field(default_factory=list)
+	workspace_root: str | None = None
+	worktree_path: str | None = None
+	tool_actions: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class TaskExecutionOutput(BaseModel):
@@ -187,6 +195,9 @@ class TaskExecutionOutput(BaseModel):
 	summary: str
 	structured_result: dict[str, Any] = Field(default_factory=dict)
 	artifacts: list[str] = Field(default_factory=list)
+	tool_executions: list[dict[str, Any]] = Field(default_factory=list)
+	worktree_path: str | None = None
+	checkpoint_ref: str | None = None
 	verification_passed: bool = False
 	runtime_implemented: bool = False
 	is_mock_execution: bool = False

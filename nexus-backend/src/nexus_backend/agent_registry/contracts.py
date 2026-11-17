@@ -40,16 +40,38 @@ DEFAULT_ALLOWED_TOOLS: frozenset[str] = frozenset(
 		"list_directory",
 		"get_diagnostics",
 		"propose_edit",
+		"create_file",
+		"apply_patch",
+		"preview_diff",
+		"restore_checkpoint",
 		"run_tests",
+		"discover_tests",
+		"run_typecheck_lint",
+		"run_playwright_test",
 		"run_terminal",
 		"git_status",
 		"git_diff",
+		"git_worktree_create",
+		"git_worktree_merge",
+		"git_worktree_cleanup",
+		"search_symbols",
+		"find_definitions_references",
 		"generate_image",
 	}
 )
 
 PRIVILEGED_MUTATION_TOOLS: frozenset[str] = frozenset(
-	{"propose_edit", "run_tests", "run_terminal"}
+	{
+		"propose_edit",
+		"create_file",
+		"apply_patch",
+		"restore_checkpoint",
+		"run_tests",
+		"run_playwright_test",
+		"run_terminal",
+		"git_worktree_create",
+		"git_worktree_merge",
+	}
 )
 
 

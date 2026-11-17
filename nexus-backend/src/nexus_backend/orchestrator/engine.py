@@ -155,6 +155,9 @@ class TaskOrchestrator:
 			agent_source=node.agent_source,
 			agent_lifecycle=node.agent_lifecycle,
 			execution_mode=node.execution_mode,
+			worktree_path=node.worktree_path,
+			checkpoint_ref=node.checkpoint_ref,
+			tool_executions=node.tool_executions,
 			started_at=node.started_at_ms,
 			completed_at=node.completed_at_ms,
 		)
@@ -174,6 +177,7 @@ class TaskOrchestrator:
 		budget: ExecutionBudget,
 		complexity_tier: str = "tier_2_multi_dag",
 		bounded_context: str = "",
+		workspace_root: str | None = None,
 		on_task_update: TaskUpdateCallback | None = None,
 	) -> list[TaskNode]:
 		started_monotonic = time.monotonic()
@@ -269,6 +273,7 @@ class TaskOrchestrator:
 							budget=budget,
 							complexity_tier=complexity_tier,
 							bounded_context=bounded_context,
+							workspace_root=workspace_root,
 							on_task_update=on_task_update,
 						)
 						for node in ready_nodes
@@ -293,6 +298,7 @@ class TaskOrchestrator:
 		budget: ExecutionBudget,
 		complexity_tier: str,
 		bounded_context: str,
+		workspace_root: str | None = None,
 		on_task_update: TaskUpdateCallback | None,
 	) -> None:
 		try:
@@ -372,6 +378,9 @@ class TaskOrchestrator:
 				dependency_summaries=dep_summaries,
 				bounded_context=bounded_context,
 				acceptance_criteria=node.acceptance_criteria,
+				workspace_root=workspace_root,
+				worktree_path=node.worktree_path,
+				tool_actions=node.tool_actions,
 			)
 
 			try:
@@ -379,9 +388,12 @@ class TaskOrchestrator:
 					self.executor.execute_task(assignment),
 					timeout=node.timeout_sec,
 				)
+				node.execution_mode = output.execution_mode
+				node.tool_executions = output.tool_executions
+				node.worktree_path = output.worktree_path or node.worktree_path
+				node.checkpoint_ref = output.checkpoint_ref or node.checkpoint_ref
 				if output.status == "failed":
 					raise RuntimeError(output.error_message or output.summary or "Specialist task failed.")
-				node.execution_mode = output.execution_mode
 				transition_task_status(node, output.status)
 				node.result_summary = output.summary
 				node.error_message = None
@@ -439,8 +451,9 @@ class TaskOrchestrator:
 				status = state["status"]
 				if status == "running":
 					status = "pending"
-				elif status in ("failed", "blocked") and reset_failed:
+				elif status in ("failed", "blocked", "awaiting_approval") and reset_failed:
 					status = "pending"
+					node.requires_approval = False
 				node.status = status
 				node.selected_model_id = state.get("selected_model_id")
 				node.routing_reason = state.get("routing_reason")
@@ -458,5 +471,6 @@ class TaskOrchestrator:
 			candidates=candidates,
 			budget=budget,
 			complexity_tier=saved["complexity_tier"],
+			workspace_root=plan_dict.get("workspace_root"),
 			on_task_update=on_task_update,
 		)

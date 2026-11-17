@@ -14,8 +14,10 @@ import { maskApiKeyHint } from '../../../../../platform/nexus/common/nexusRedact
 import { NexusClientServiceBase } from '../../../../../platform/nexus/common/nexusService.js';
 import {
 	createEmptySessionUsage,
+	INexusApprovalRequest,
 	INexusBackendHealth,
 	INexusProviderConnectionStatus,
+	INexusResolveApprovalArgs,
 	INexusStartChatStreamArgs,
 	INexusStreamEvent,
 	NEXUS_PROVIDERS,
@@ -121,8 +123,25 @@ class StubNexusBridge extends Disposable implements INexusMainBridgeService {
 					parallelLayers: [['task_1_research']],
 					requiresApproval: false,
 					approvalReasons: [],
-					verificationStatus: 'staged_awaiting_phase4_runtime',
+					verificationStatus: 'paused_approval_gate',
 					verificationSummary: 'Validated 1 DAG task.',
+					pendingApprovals: [
+						{
+							approvalId: 'appr_ui_1',
+							runId: 'run_ui_1',
+							taskId: 'task_1_research',
+							sessionId: args.sessionId,
+							specialistId: 'dyn_research_graphql_v1_0_0',
+							specialistDisplayName: 'Codebase Researcher (Graphql)',
+							toolId: 'run_terminal',
+							requestedAction: 'Run destructive command requires explicit user approval.',
+							targetResources: ['terminal'],
+							exactCommandOrChange: 'git reset --hard',
+							riskLevel: 'critical',
+							expectedImpact: 'Resets working tree',
+							status: 'pending'
+						}
+					],
 					tasks: [
 						{
 							taskId: 'task_1_research',
@@ -135,7 +154,35 @@ class StubNexusBridge extends Disposable implements INexusMainBridgeService {
 							agentVersion: '1.0.0',
 							agentSource: 'created',
 							agentLifecycle: 'permanent',
-							executionMode: 'model_only_phase4',
+							executionMode: 'autonomous_phase5',
+							checkpointRef: 'refs/nexus/checkpoints/run_ui_1/cp99',
+							toolExecutions: [
+								{
+									executionId: 'texec_ui_1',
+									callId: 'c_ui_1',
+									taskId: 'task_1_research',
+									specialistId: 'dyn_research_graphql_v1_0_0',
+									toolId: 'apply_patch',
+									toolVersion: '1.0.0',
+									status: 'completed',
+									riskLevel: 'medium',
+									summary: 'Patched src/service.py',
+									diffPreview: '@@ -1 +1 @@\n-a\n+b',
+									modifiedFiles: ['src/service.py'],
+									checkpointRef: 'refs/nexus/checkpoints/run_ui_1/cp99',
+									testSummary: {
+										framework: 'pytest',
+										command: 'pytest -q',
+										passed: true,
+										exitCode: 0,
+										passedCount: 2,
+										failedCount: 0,
+										skippedCount: 0,
+										failedTests: [],
+										failureDiagnostics: ''
+									}
+								}
+							],
 							selectedModelId: modelId
 						}
 					]
@@ -215,6 +262,25 @@ class StubNexusBridge extends Disposable implements INexusMainBridgeService {
 	}
 
 	async clearBackendSession(_sessionId: string): Promise<void> { }
+
+	async resolveApproval(args: INexusResolveApprovalArgs): Promise<INexusApprovalRequest> {
+		return {
+			approvalId: args.approvalId,
+			runId: 'run_ui_1',
+			taskId: 'task_1_research',
+			sessionId: 'sess_ui',
+			specialistId: 'dyn_research_graphql_v1_0_0',
+			specialistDisplayName: 'Codebase Researcher (Graphql)',
+			toolId: 'run_terminal',
+			requestedAction: 'Run destructive command requires explicit user approval.',
+			targetResources: ['terminal'],
+			exactCommandOrChange: 'git reset --hard',
+			riskLevel: 'critical',
+			expectedImpact: 'Resets working tree',
+			status: args.decision === 'approve' ? 'approved' : args.decision === 'reject' ? 'rejected' : 'canceled',
+			decisionReason: args.reason ?? null
+		};
+	}
 }
 
 suite('NexusChatWidget', () => {
@@ -290,6 +356,16 @@ suite('NexusChatWidget', () => {
 		assert.ok(assistantCard.querySelector('.nexus-master-plan')?.textContent?.includes('architecture_design'));
 		assert.strictEqual(assistantCard.querySelectorAll('.nexus-dag-task').length, 1);
 		assert.ok(assistantCard.querySelector('.nexus-dag-source-badge')?.textContent?.includes('Created'));
+		assert.ok(assistantCard.querySelector('.nexus-tool-evidence')?.textContent?.includes('apply_patch'));
+		assert.ok(assistantCard.querySelector('.nexus-test-summary-badge')?.textContent?.includes('PASSED'));
+		assert.ok(assistantCard.querySelector('.nexus-approval-card'));
+
+		const approveBtn = assistantCard.querySelector('.nexus-approval-btn.is-approve') as HTMLButtonElement;
+		assert.ok(approveBtn);
+		approveBtn.click();
+		await new Promise(resolve => setTimeout(resolve, 15));
+		const updatedApprCard = container.querySelector('.nexus-approval-card') as HTMLElement;
+		assert.strictEqual(updatedApprCard.dataset.status, 'approved');
 		assert.ok(assistantCard.querySelector('.nexus-model-badge')?.textContent?.includes('gpt-5-mini'));
 		assert.ok(assistantCard.querySelector('.nexus-usage-footer')?.textContent?.includes('250 total tok'));
 

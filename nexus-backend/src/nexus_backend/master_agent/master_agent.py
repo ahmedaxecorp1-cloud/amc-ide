@@ -22,6 +22,7 @@ from ..security.auth import CredentialVault
 from ..security.policy import ExecutionBudget
 from ..specialist_runtime.runtime import SharedSpecialistRuntime
 from ..storage.database import DatabaseManager
+from ..tools.engine import ToolExecutionEngine
 from .planner import InvalidPlanError, MasterPlanBuilder
 from .schemas import (
 	ConsolidatedExecutionReport,
@@ -56,11 +57,13 @@ class MasterAgent:
 			adapters=adapters,
 			catalog=self.catalog,
 		)
+		self.tool_engine = ToolExecutionEngine(db=self.db)
 		self.runtime = SharedSpecialistRuntime(
 			registry=self.registry,
 			db=self.db,
 			vault=vault,
 			adapters=adapters,
+			tool_engine=self.tool_engine,
 			enable_live_model_calls=False,
 		)
 		self.plan_builder = MasterPlanBuilder(self.catalog)
@@ -87,9 +90,11 @@ class MasterAgent:
 		context_paths: list[str] | None = None,
 		budget: ExecutionBudget | None = None,
 		run_id: str | None = None,
+		task_tool_actions: dict[str, list[dict[str, Any]]] | None = None,
 	) -> MasterExecutionPlan:
 		resolved_run_id = run_id or f"run_{uuid.uuid4().hex[:12]}"
-		root_path = Path(workspace_root) if workspace_root else self.default_workspace_root
+		explicit_ws = Path(workspace_root).resolve() if workspace_root else None
+		root_path = explicit_ws if explicit_ws is not None else self.default_workspace_root
 		retriever = BoundedContextRetriever(root_path)
 		context_bundle = retriever.retrieve(prompt, explicit_paths=context_paths)
 
@@ -120,6 +125,13 @@ class MasterAgent:
 				detail=str(exc),
 			)
 			raise
+
+		if explicit_ws is not None:
+			plan.workspace_root = explicit_ws.as_posix()
+		if task_tool_actions:
+			for node in plan.tasks:
+				if node.task_id in task_tool_actions:
+					node.tool_actions = list(task_tool_actions[node.task_id])
 
 		await self.db.save_orchestration_run(
 			run_id=plan.run_id,
@@ -163,6 +175,7 @@ class MasterAgent:
 			budget=plan.budget,
 			complexity_tier=plan.analysis.complexity_tier,
 			bounded_context=plan.context_bundle.formatted_context,
+			workspace_root=plan.workspace_root,
 			on_task_update=on_task_update,
 		)
 
@@ -286,6 +299,7 @@ class MasterAgent:
 		plan: MasterExecutionPlan,
 		tasks: list[TaskNode] | None = None,
 		verification: VerificationOutcome | None = None,
+		pending_approvals: list[dict[str, Any]] | None = None,
 	) -> dict[str, Any]:
 		active_tasks = tasks if tasks is not None else plan.tasks
 		return {
@@ -299,6 +313,7 @@ class MasterAgent:
 			"approval_reasons": plan.analysis.approval_reasons,
 			"verification_status": verification.status if verification else "planning",
 			"verification_summary": verification.summary if verification else "Preparing dependency DAG and specialist assignments...",
+			"pending_approvals": pending_approvals or [],
 			"tasks": [
 				{
 					"task_id": t.task_id,
@@ -312,6 +327,9 @@ class MasterAgent:
 					"agent_source": t.agent_source,
 					"agent_lifecycle": t.agent_lifecycle,
 					"execution_mode": t.execution_mode,
+					"worktree_path": t.worktree_path,
+					"checkpoint_ref": t.checkpoint_ref,
+					"tool_executions": t.tool_executions,
 					"selected_model_id": t.selected_model_id,
 					"routing_reason": t.routing_reason,
 					"requires_approval": t.requires_approval,

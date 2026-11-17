@@ -21,6 +21,7 @@ from ..model_gateway.schemas import (
 from ..security.redactor import default_redactor
 from .models import (
 	AgentValidationLogRow,
+	ApprovalRequestRow,
 	AuditEventRow,
 	Base,
 	ChatSessionRow,
@@ -30,6 +31,7 @@ from .models import (
 	OrchestrationTaskRow,
 	ProviderStateRow,
 	RegisteredAgentRow,
+	ToolExecutionRecordRow,
 	UsageRecordRow,
 )
 
@@ -74,6 +76,9 @@ class DatabaseManager:
 			("agent_source", "VARCHAR(24)"),
 			("agent_lifecycle", "VARCHAR(24)"),
 			("execution_mode", "VARCHAR(32)"),
+			("worktree_path", "VARCHAR(256)"),
+			("checkpoint_ref", "VARCHAR(160)"),
+			("tool_executions_json", "TEXT"),
 		)
 		for col_name, col_type in phase4_cols:
 			if col_name not in existing_cols:
@@ -381,6 +386,8 @@ class DatabaseManager:
 				await session.execute(
 					delete(OrchestrationTaskRow).where(OrchestrationTaskRow.run_id.in_(run_ids))
 				)
+			await session.execute(delete(ToolExecutionRecordRow).where(ToolExecutionRecordRow.session_id == session_id))
+			await session.execute(delete(ApprovalRequestRow).where(ApprovalRequestRow.session_id == session_id))
 			await session.execute(delete(OrchestrationRunRow).where(OrchestrationRunRow.session_id == session_id))
 			await session.execute(delete(AuditEventRow).where(AuditEventRow.session_id == session_id))
 			await session.execute(delete(UsageRecordRow).where(UsageRecordRow.session_id == session_id))
@@ -453,6 +460,9 @@ class DatabaseManager:
 		agent_source: str | None = None,
 		agent_lifecycle: str | None = None,
 		execution_mode: str | None = None,
+		worktree_path: str | None = None,
+		checkpoint_ref: str | None = None,
+		tool_executions: list[dict[str, Any]] | None = None,
 		started_at: int | None = None,
 		completed_at: int | None = None,
 	) -> None:
@@ -499,6 +509,12 @@ class DatabaseManager:
 				existing.agent_lifecycle = agent_lifecycle
 			if execution_mode is not None:
 				existing.execution_mode = execution_mode
+			if worktree_path is not None:
+				existing.worktree_path = worktree_path
+			if checkpoint_ref is not None:
+				existing.checkpoint_ref = checkpoint_ref
+			if tool_executions is not None:
+				existing.tool_executions_json = default_redactor.redact(json.dumps(tool_executions))
 			if started_at is not None:
 				existing.started_at = started_at
 			if completed_at is not None:
@@ -547,12 +563,62 @@ class DatabaseManager:
 						"agent_source": t.agent_source,
 						"agent_lifecycle": t.agent_lifecycle,
 						"execution_mode": t.execution_mode,
+						"worktree_path": t.worktree_path,
+						"checkpoint_ref": t.checkpoint_ref,
+						"tool_executions": json.loads(t.tool_executions_json) if t.tool_executions_json else [],
 						"started_at": t.started_at,
 						"completed_at": t.completed_at,
 					}
 					for t in task_rows
 				],
 			}
+
+	async def save_tool_execution_record(self, evidence_dict: dict[str, Any]) -> None:
+		safe_json = default_redactor.redact(json.dumps(evidence_dict))
+		async with self.session_factory() as session:
+			exec_id = str(evidence_dict["execution_id"])
+			row = await session.get(ToolExecutionRecordRow, exec_id)
+			if row is None:
+				row = ToolExecutionRecordRow(
+					execution_id=exec_id,
+					call_id=str(evidence_dict.get("call_id", exec_id)),
+					run_id=str(evidence_dict.get("run_id", "")),
+					task_id=str(evidence_dict.get("task_id", "")),
+					session_id=str(evidence_dict.get("session_id", "system")),
+					specialist_id=str(evidence_dict.get("specialist_id", "")),
+					tool_id=str(evidence_dict.get("tool_id", "")),
+					tool_version=str(evidence_dict.get("tool_version", "1.0.0")),
+					status=str(evidence_dict.get("status", "completed")),
+					risk_level=str(evidence_dict.get("risk_level", "low")),
+					approval_request_id=evidence_dict.get("approval_request_id"),
+					evidence_json=safe_json,
+					duration_ms=int(evidence_dict.get("duration_ms", 0)),
+				)
+				session.add(row)
+			else:
+				row.status = str(evidence_dict.get("status", row.status))
+				row.approval_request_id = evidence_dict.get("approval_request_id", row.approval_request_id)
+				row.evidence_json = safe_json
+				row.duration_ms = int(evidence_dict.get("duration_ms", row.duration_ms))
+			await session.commit()
+
+	async def get_tool_execution_records(
+		self,
+		*,
+		run_id: str | None = None,
+		task_id: str | None = None,
+		session_id: str | None = None,
+	) -> list[dict[str, Any]]:
+		async with self.session_factory() as session:
+			stmt = select(ToolExecutionRecordRow).order_by(ToolExecutionRecordRow.created_at)
+			if run_id:
+				stmt = stmt.where(ToolExecutionRecordRow.run_id == run_id)
+			if task_id:
+				stmt = stmt.where(ToolExecutionRecordRow.task_id == task_id)
+			if session_id:
+				stmt = stmt.where(ToolExecutionRecordRow.session_id == session_id)
+			rows = (await session.execute(stmt)).scalars().all()
+			return [json.loads(r.evidence_json) for r in rows]
 
 	async def record_audit_event(
 		self,

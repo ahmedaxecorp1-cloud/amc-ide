@@ -55,6 +55,7 @@ class MasterExecutionPlan(BaseModel):
 	session_id: str
 	provider_id: ProviderId
 	user_prompt: str
+	workspace_root: str | None = None
 	analysis: RequestAnalysis
 	tasks: list[TaskNode] = Field(default_factory=list)
 	parallel_layers: list[list[str]] = Field(default_factory=list)

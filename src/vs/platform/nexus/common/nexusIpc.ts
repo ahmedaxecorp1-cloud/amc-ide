@@ -6,9 +6,11 @@
 import { Event } from '../../../base/common/event.js';
 import { IChannel, IServerChannel } from '../../../base/parts/ipc/common/ipc.js';
 import {
+	INexusApprovalRequest,
 	INexusBackendHealth,
 	INexusConnectProviderArgs,
 	INexusProviderConnectionStatus,
+	INexusResolveApprovalArgs,
 	INexusStartChatStreamArgs,
 	INexusStreamEvent,
 	isNexusProviderId,
@@ -24,7 +26,8 @@ export const enum NexusBridgeCommand {
 	DisconnectProvider = 'disconnectProvider',
 	StartChatStream = 'startChatStream',
 	CancelChatStream = 'cancelChatStream',
-	ClearBackendSession = 'clearBackendSession'
+	ClearBackendSession = 'clearBackendSession',
+	ResolveApproval = 'resolveApproval'
 }
 
 export const enum NexusBridgeEvent {
@@ -43,6 +46,7 @@ export interface INexusMainBridgeService {
 	startChatStream(args: INexusStartChatStreamArgs): Promise<void>;
 	cancelChatStream(requestId: string): Promise<boolean>;
 	clearBackendSession(sessionId: string): Promise<void>;
+	resolveApproval(args: INexusResolveApprovalArgs): Promise<INexusApprovalRequest>;
 }
 
 const MAX_API_KEY_LENGTH = 512;
@@ -72,6 +76,15 @@ function isStartChatStreamArgs(value: unknown): value is INexusStartChatStreamAr
 		&& typeof candidate.prompt === 'string'
 		&& candidate.prompt.trim().length > 0
 		&& Array.isArray(candidate.history);
+}
+
+function isResolveApprovalArgs(value: unknown): value is INexusResolveApprovalArgs {
+	if (typeof value !== 'object' || value === null) {
+		return false;
+	}
+	const candidate = value as Partial<INexusResolveApprovalArgs>;
+	return isNonEmptyBoundedString(candidate.approvalId, MAX_ID_LENGTH)
+		&& (candidate.decision === 'approve' || candidate.decision === 'reject' || candidate.decision === 'cancel');
 }
 
 export class NexusMainChannel implements IServerChannel<unknown> {
@@ -131,6 +144,12 @@ export class NexusMainChannel implements IServerChannel<unknown> {
 				await this.service.clearBackendSession(arg);
 				return undefined as T;
 			}
+			case NexusBridgeCommand.ResolveApproval: {
+				if (!isResolveApprovalArgs(arg)) {
+					throw new Error('Invalid arguments for resolveApproval');
+				}
+				return await this.service.resolveApproval(arg) as T;
+			}
 			default:
 				throw new Error(`Command not found: ${command}`);
 		}
@@ -174,5 +193,9 @@ export class NexusChannelClient implements INexusMainBridgeService {
 
 	clearBackendSession(sessionId: string): Promise<void> {
 		return this.channel.call<void>(NexusBridgeCommand.ClearBackendSession, sessionId);
+	}
+
+	resolveApproval(args: INexusResolveApprovalArgs): Promise<INexusApprovalRequest> {
+		return this.channel.call<INexusApprovalRequest>(NexusBridgeCommand.ResolveApproval, args);
 	}
 }

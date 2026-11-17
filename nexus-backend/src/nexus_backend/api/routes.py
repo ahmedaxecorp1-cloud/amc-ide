@@ -31,8 +31,10 @@ from ..model_gateway.schemas import (
 	ProviderId,
 )
 from ..orchestrator.dag import BudgetExceededError
+from ..security.approval_manager import ApprovalDecision, ApprovalRequest, ApprovalStatus
 from ..security.auth import SessionAuthVerifier
 from ..security.policy import ExecutionBudget
+from ..tools.schemas import ToolCallRequest, ToolDefinition, ToolExecutionEvidence
 
 
 class MasterPlanRequest(BaseModel):
@@ -44,6 +46,22 @@ class MasterPlanRequest(BaseModel):
 	workspace_root: str | None = None
 	context_paths: list[str] = Field(default_factory=list)
 	budget: ExecutionBudget | None = None
+	task_tool_actions: dict[str, list[dict[str, Any]]] | None = None
+
+
+class ResolveApprovalRequest(BaseModel):
+	"""Payload accepted by POST /v1/approvals/{approval_id}/resolve."""
+
+	decision: ApprovalDecision
+	reason: str | None = None
+
+
+class ExecuteToolApiRequest(BaseModel):
+	"""Payload accepted by POST /v1/tools/execute."""
+
+	call: ToolCallRequest
+	specialist_slug: str = "backend"
+	specialist_version: str | None = None
 
 
 class CreateSpecialistRequest(BaseModel):
@@ -104,7 +122,7 @@ def create_app(gateway: ModelGateway, auth_verifier: SessionAuthVerifier) -> Fas
 		statuses = await gateway.get_all_statuses()
 		usage = await gateway.get_usage_summary()
 		return {
-			"phase": 4,
+			"phase": 5,
 			"status": "connected",
 			"version": __version__,
 			"providers": [s.model_dump() for s in statuses],
@@ -226,6 +244,7 @@ def create_app(gateway: ModelGateway, auth_verifier: SessionAuthVerifier) -> Fas
 				workspace_root=body.workspace_root,
 				context_paths=body.context_paths,
 				budget=body.budget,
+				task_tool_actions=body.task_tool_actions,
 			)
 		except (InvalidPlanError, BudgetExceededError) as exc:
 			raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -240,6 +259,7 @@ def create_app(gateway: ModelGateway, auth_verifier: SessionAuthVerifier) -> Fas
 				workspace_root=body.workspace_root,
 				context_paths=body.context_paths,
 				budget=body.budget,
+				task_tool_actions=body.task_tool_actions,
 			)
 			candidates = await gateway.db.get_provider_descriptors(body.provider_id)
 			if not candidates:
@@ -250,6 +270,62 @@ def create_app(gateway: ModelGateway, auth_verifier: SessionAuthVerifier) -> Fas
 			return await gateway.master_agent.execute_plan(plan, candidates=candidates)
 		except (InvalidPlanError, BudgetExceededError, GatewayError) as exc:
 			raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+	@app.get("/v1/tools", dependencies=auth_dep)
+	async def list_tools() -> list[ToolDefinition]:
+		return gateway.master_agent.tool_engine.registry.list_tools()
+
+	@app.post("/v1/tools/execute", dependencies=auth_dep)
+	async def execute_tool(body: ExecuteToolApiRequest) -> ToolExecutionEvidence:
+		agents = await gateway.master_agent.registry.query_agents(slug=body.specialist_slug)
+		if body.specialist_version:
+			spec = next((a for a in agents if a.version == body.specialist_version), None)
+		else:
+			spec = next((a for a in agents if a.status == "active"), agents[0] if agents else None)
+		if spec is None:
+			raise HTTPException(
+				status_code=404,
+				detail=f"Specialist '{body.specialist_slug}' not found in AgentRegistry.",
+			)
+		return await gateway.master_agent.tool_engine.execute_tool_call(body.call, spec)
+
+	@app.get("/v1/tools/executions", dependencies=auth_dep)
+	async def list_tool_executions(
+		run_id: str | None = None,
+		task_id: str | None = None,
+		session_id: str | None = None,
+	) -> list[dict[str, Any]]:
+		return await gateway.db.get_tool_execution_records(
+			run_id=run_id,
+			task_id=task_id,
+			session_id=session_id,
+		)
+
+	@app.get("/v1/approvals", dependencies=auth_dep)
+	async def list_approvals(
+		session_id: str | None = None,
+		run_id: str | None = None,
+		status: ApprovalStatus | None = None,
+	) -> list[ApprovalRequest]:
+		return await gateway.master_agent.tool_engine.approval_manager.list_approvals(
+			session_id=session_id,
+			run_id=run_id,
+			status=status,
+		)
+
+	@app.post("/v1/approvals/{approval_id}/resolve", dependencies=auth_dep)
+	async def resolve_approval(
+		approval_id: str,
+		body: ResolveApprovalRequest,
+	) -> ApprovalRequest:
+		try:
+			return await gateway.master_agent.tool_engine.approval_manager.resolve_approval(
+				approval_id,
+				decision=body.decision,
+				reason=body.reason,
+			)
+		except ValueError as exc:
+			raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 	@app.get("/v1/master/runs/{run_id}", dependencies=auth_dep)
 	async def get_master_run(run_id: str) -> dict[str, Any]:

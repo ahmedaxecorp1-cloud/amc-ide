@@ -1,3 +1,3 @@
-"""NEXUS IDE local FastAPI Model Gateway, Master Agent, and Dynamic Agent Factory package."""
+"""NEXUS IDE local FastAPI Model Gateway, Master Agent, Dynamic Agent Factory, and Autonomous Execution Engine package."""
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"

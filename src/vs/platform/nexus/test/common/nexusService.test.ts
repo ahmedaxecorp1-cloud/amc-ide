@@ -15,8 +15,10 @@ import { maskApiKeyHint, redactNexusSecrets } from '../../common/nexusRedaction.
 import { NexusClientServiceBase } from '../../common/nexusService.js';
 import {
 	createEmptySessionUsage,
+	INexusApprovalRequest,
 	INexusBackendHealth,
 	INexusProviderConnectionStatus,
+	INexusResolveApprovalArgs,
 	INexusStartChatStreamArgs,
 	INexusStreamEvent,
 	NEXUS_PROVIDERS,
@@ -130,10 +132,27 @@ class TestBridgeImplementation extends Disposable implements INexusMainBridgeSer
 					desiredOutcome: 'Fulfill code_implementation request',
 					acceptanceCriteria: ['Honor user-selected AI provider'],
 					parallelLayers: [['task_1_research'], ['task_2_backend']],
-					requiresApproval: false,
-					approvalReasons: [],
-					verificationStatus: 'staged_awaiting_phase4_runtime',
+					requiresApproval: true,
+					approvalReasons: ['Requires user confirmation'],
+					verificationStatus: 'paused_approval_gate',
 					verificationSummary: 'All DAG tasks validated and routed.',
+					pendingApprovals: [
+						{
+							approvalId: 'appr_test_1',
+							runId: 'run_test_1',
+							taskId: 'task_1_research',
+							sessionId: args.sessionId,
+							specialistId: 'dyn_research_graphql_v1_0_0',
+							specialistDisplayName: 'Codebase Researcher (Graphql)',
+							toolId: 'run_terminal',
+							requestedAction: 'Execute verification command',
+							targetResources: ['terminal'],
+							exactCommandOrChange: 'pytest -q',
+							riskLevel: 'high',
+							expectedImpact: 'Runs test suite',
+							status: 'pending'
+						}
+					],
 					tasks: [
 						{
 							taskId: 'task_1_research',
@@ -146,7 +165,24 @@ class TestBridgeImplementation extends Disposable implements INexusMainBridgeSer
 							agentVersion: '1.0.0',
 							agentSource: 'created',
 							agentLifecycle: 'permanent',
-							executionMode: 'model_only_phase4',
+							executionMode: 'autonomous_phase5',
+							checkpointRef: 'refs/nexus/checkpoints/run_test_1/cp01',
+							toolExecutions: [
+								{
+									executionId: 'texec_1',
+									callId: 'call_1',
+									taskId: 'task_1_research',
+									specialistId: 'dyn_research_graphql_v1_0_0',
+									toolId: 'apply_patch',
+									toolVersion: '1.0.0',
+									status: 'completed',
+									riskLevel: 'medium',
+									summary: 'Applied validated patch to src/calc.py',
+									diffPreview: '@@ -1 +1 @@\n-old\n+new',
+									modifiedFiles: ['src/calc.py'],
+									checkpointRef: 'refs/nexus/checkpoints/run_test_1/cp01'
+								}
+							],
 							selectedModelId: modelId
 						}
 					]
@@ -247,6 +283,25 @@ class TestBridgeImplementation extends Disposable implements INexusMainBridgeSer
 	}
 
 	async clearBackendSession(_sessionId: string): Promise<void> { }
+
+	async resolveApproval(args: INexusResolveApprovalArgs): Promise<INexusApprovalRequest> {
+		return {
+			approvalId: args.approvalId,
+			runId: 'run_test_1',
+			taskId: 'task_1_research',
+			sessionId: 'sess_1',
+			specialistId: 'dyn_research_graphql_v1_0_0',
+			specialistDisplayName: 'Codebase Researcher (Graphql)',
+			toolId: 'run_terminal',
+			requestedAction: 'Execute verification command',
+			targetResources: ['terminal'],
+			exactCommandOrChange: 'pytest -q',
+			riskLevel: 'high',
+			expectedImpact: 'Runs test suite',
+			status: args.decision === 'approve' ? 'approved' : args.decision === 'reject' ? 'rejected' : 'canceled',
+			decisionReason: args.reason ?? null
+		};
+	}
 }
 
 class InMemoryServerChannelClient implements IChannel {
@@ -347,6 +402,13 @@ suite('NexusService', () => {
 		assert.strictEqual(turns[1].masterPlan?.tasks.length, 1);
 		assert.strictEqual(turns[1].masterPlan?.tasks[0].agentSource, 'created');
 		assert.strictEqual(turns[1].masterPlan?.tasks[0].agentVersion, '1.0.0');
+		assert.strictEqual(turns[1].masterPlan?.tasks[0].executionMode, 'autonomous_phase5');
+		assert.strictEqual(turns[1].masterPlan?.tasks[0].toolExecutions?.length, 1);
+		assert.strictEqual(turns[1].masterPlan?.pendingApprovals?.[0].status, 'pending');
+
+		const resolvedAppr = await service.resolveApproval('appr_test_1', 'approve', 'Verified safe');
+		assert.strictEqual(resolvedAppr.status, 'approved');
+		assert.strictEqual(service.getTurns()[1].masterPlan?.pendingApprovals?.[0].status, 'approved');
 		assert.strictEqual(turns[1].content, 'Hello from NEXUS.');
 		assert.strictEqual(turns[1].thinking, 'Analyzing code... ');
 		assert.strictEqual(turns[1].toolCalls?.length, 1);

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -63,6 +63,10 @@ class TaskNode(BaseModel):
 	agent_source: Literal["reused", "created"] | None = None
 	agent_lifecycle: str | None = None
 	execution_mode: str | None = None
+	worktree_path: str | None = None
+	checkpoint_ref: str | None = None
+	tool_actions: list[dict[str, Any]] = Field(default_factory=list)
+	tool_executions: list[dict[str, Any]] = Field(default_factory=list)
 	selected_model_id: str | None = None
 	routing_reason: str | None = None
 	result_summary: str | None = None

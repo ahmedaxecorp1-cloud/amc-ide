@@ -116,6 +116,65 @@ export interface INexusToolCallItem {
 	readonly opaqueThoughtSignature?: string | null;
 }
 
+export interface INexusTestExecutionSummary {
+	readonly framework: string;
+	readonly command: string;
+	readonly passed: boolean;
+	readonly exitCode: number;
+	readonly passedCount: number;
+	readonly failedCount: number;
+	readonly skippedCount: number;
+	readonly failedTests: readonly string[];
+	readonly failureDiagnostics: string;
+}
+
+export interface INexusToolExecutionEvidence {
+	readonly executionId: string;
+	readonly callId: string;
+	readonly taskId: string;
+	readonly specialistId: string;
+	readonly toolId: string;
+	readonly toolVersion: string;
+	readonly status: string;
+	readonly riskLevel: string;
+	readonly approvalRequestId?: string | null;
+	readonly summary: string;
+	readonly stdout?: string;
+	readonly stderr?: string;
+	readonly exitCode?: number | null;
+	readonly diffPreview?: string;
+	readonly modifiedFiles?: readonly string[];
+	readonly checkpointRef?: string | null;
+	readonly testSummary?: INexusTestExecutionSummary | null;
+	readonly errorMessage?: string | null;
+	readonly durationMs?: number;
+}
+
+export type NexusApprovalDecision = 'approve' | 'reject' | 'cancel';
+
+export interface INexusApprovalRequest {
+	readonly approvalId: string;
+	readonly runId: string;
+	readonly taskId: string;
+	readonly sessionId: string;
+	readonly specialistId: string;
+	readonly specialistDisplayName: string;
+	readonly toolId: string;
+	readonly requestedAction: string;
+	readonly targetResources: readonly string[];
+	readonly exactCommandOrChange: string;
+	readonly riskLevel: string;
+	readonly expectedImpact: string;
+	readonly status: 'pending' | 'approved' | 'rejected' | 'canceled';
+	readonly decisionReason?: string | null;
+}
+
+export interface INexusResolveApprovalArgs {
+	readonly approvalId: string;
+	readonly decision: NexusApprovalDecision;
+	readonly reason?: string;
+}
+
 export interface INexusTaskNodeSummary {
 	readonly taskId: string;
 	readonly title: string;
@@ -128,6 +187,9 @@ export interface INexusTaskNodeSummary {
 	readonly agentSource?: 'reused' | 'created' | null;
 	readonly agentLifecycle?: string | null;
 	readonly executionMode?: string | null;
+	readonly worktreePath?: string | null;
+	readonly checkpointRef?: string | null;
+	readonly toolExecutions?: readonly INexusToolExecutionEvidence[];
 	readonly selectedModelId?: string | null;
 	readonly routingReason?: string | null;
 	readonly requiresApproval?: boolean;
@@ -146,6 +208,7 @@ export interface INexusMasterPlanSummary {
 	readonly approvalReasons: readonly string[];
 	readonly verificationStatus: string;
 	readonly verificationSummary: string;
+	readonly pendingApprovals?: readonly INexusApprovalRequest[];
 	readonly tasks: readonly INexusTaskNodeSummary[];
 }
 
@@ -182,7 +245,7 @@ export interface INexusTurn {
 }
 
 export interface INexusBackendHealth {
-	readonly phase: 2 | 3 | 4;
+	readonly phase: 2 | 3 | 4 | 5;
 	readonly state: NexusBackendConnectionState;
 	readonly backendSupervisorConfigured: boolean;
 	readonly configuredProviders: readonly NexusProviderId[];

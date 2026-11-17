@@ -73,6 +73,7 @@ class ModelGateway:
 				),
 			}
 
+		from pathlib import Path as _Path
 		from ..master_agent.master_agent import MasterAgent
 
 		self.master_agent = MasterAgent(
@@ -80,7 +81,7 @@ class ModelGateway:
 			router=self.router,
 			vault=self.vault,
 			adapters=self.adapters,
-			default_workspace_root=config.db_path.parent.parent if config.db_path else None,
+			default_workspace_root=_Path.cwd(),
 		)
 
 		self._active_tasks: dict[str, asyncio.Task[Any]] = {}
@@ -278,11 +279,16 @@ class ModelGateway:
 			from ..orchestrator.dag import BudgetExceededError
 
 			try:
+				effective_ws = request.workspace_root or (
+					str(self.master_agent.default_workspace_root)
+					if self.master_agent.default_workspace_root
+					else None
+				)
 				plan = await self.master_agent.build_and_persist_plan(
 					session_id=request.session_id,
 					provider_id=request.provider_id,
 					prompt=request.prompt,
-					workspace_root=request.workspace_root,
+					workspace_root=effective_ws,
 					context_paths=request.context_paths,
 				)
 			except (InvalidPlanError, BudgetExceededError) as exc:
@@ -317,6 +323,24 @@ class ModelGateway:
 			)
 
 			report = await self.master_agent.execute_plan(plan, candidates=candidates)
+			for t_node in report.tasks:
+				if t_node.status == "awaiting_approval":
+					await self.master_agent.tool_engine.approval_manager.request_approval(
+						run_id=plan.run_id,
+						task_id=t_node.task_id,
+						session_id=request.session_id,
+						specialist_id=t_node.agent_id or f"builtin_{t_node.specialist_role}_v1_0_0",
+						specialist_display_name=t_node.agent_display_name or t_node.specialist_role,
+						tool_id="run_terminal" if t_node.tool_permissions.allow_terminal else "propose_edit",
+						requested_action=t_node.approval_reason or t_node.result_summary or t_node.title,
+						target_resources=t_node.tool_permissions.write_globs or ["workspace"],
+						exact_command_or_change=request.prompt[:300],
+						risk_level="critical" if plan.analysis.requires_approval else "high",
+						expected_impact=f"Executes gated task '{t_node.task_id}' ({t_node.title}).",
+					)
+			run_approvals = await self.master_agent.tool_engine.approval_manager.list_approvals(
+				run_id=plan.run_id
+			)
 			dag_status = "completed" if report.verification.passed else "blocked"
 			dag_step = {
 				"id": "dag-orchestration",
@@ -342,7 +366,12 @@ class ModelGateway:
 				session_id=request.session_id,
 				provider_id=request.provider_id,
 				model_id=report.primary_model_id,
-				master_plan=self.master_agent.to_ui_plan_summary(plan, report.tasks, report.verification),
+				master_plan=self.master_agent.to_ui_plan_summary(
+					plan,
+					report.tasks,
+					report.verification,
+					pending_approvals=[a.model_dump() for a in run_approvals],
+				),
 			)
 
 			if report.verification.status == "paused_approval_gate":

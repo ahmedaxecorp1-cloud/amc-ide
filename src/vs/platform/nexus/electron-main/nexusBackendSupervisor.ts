@@ -14,15 +14,19 @@ import { ILifecycleMainService } from '../../lifecycle/electron-main/lifecycleMa
 import { ILogService } from '../../log/common/log.js';
 import { redactNexusSecrets } from '../common/nexusRedaction.js';
 import {
+	INexusApprovalRequest,
 	INexusBackendHealth,
 	INexusMasterPlanSummary,
 	INexusModelSummary,
 	INexusProviderConnectionStatus,
+	INexusResolveApprovalArgs,
 	INexusSessionUsageSummary,
 	INexusStartChatStreamArgs,
 	INexusStreamEvent,
 	INexusTaskNodeSummary,
+	INexusTestExecutionSummary,
 	INexusToolCallItem,
+	INexusToolExecutionEvidence,
 	INexusUsageMetrics,
 	isNexusProviderId,
 	NexusExecutionStageStatus,
@@ -77,6 +81,57 @@ interface IRawToolCall {
 	readonly opaque_thought_signature?: string | null;
 }
 
+interface IRawTestExecutionSummary {
+	readonly framework: string;
+	readonly command: string;
+	readonly passed: boolean;
+	readonly exit_code: number;
+	readonly passed_count?: number;
+	readonly failed_count?: number;
+	readonly skipped_count?: number;
+	readonly failed_tests?: readonly string[];
+	readonly failure_diagnostics?: string;
+}
+
+interface IRawToolExecutionEvidence {
+	readonly execution_id: string;
+	readonly call_id: string;
+	readonly task_id: string;
+	readonly specialist_id: string;
+	readonly tool_id: string;
+	readonly tool_version?: string;
+	readonly status: string;
+	readonly risk_level?: string;
+	readonly approval_request_id?: string | null;
+	readonly summary: string;
+	readonly stdout?: string;
+	readonly stderr?: string;
+	readonly exit_code?: number | null;
+	readonly diff_preview?: string;
+	readonly modified_files?: readonly string[];
+	readonly checkpoint_ref?: string | null;
+	readonly test_summary?: IRawTestExecutionSummary | null;
+	readonly error_message?: string | null;
+	readonly duration_ms?: number;
+}
+
+interface IRawApprovalRequest {
+	readonly approval_id: string;
+	readonly run_id: string;
+	readonly task_id: string;
+	readonly session_id: string;
+	readonly specialist_id: string;
+	readonly specialist_display_name: string;
+	readonly tool_id: string;
+	readonly requested_action: string;
+	readonly target_resources?: readonly string[];
+	readonly exact_command_or_change?: string;
+	readonly risk_level?: string;
+	readonly expected_impact?: string;
+	readonly status: 'pending' | 'approved' | 'rejected' | 'canceled';
+	readonly decision_reason?: string | null;
+}
+
 interface IRawTaskNodeSummary {
 	readonly task_id: string;
 	readonly title: string;
@@ -89,6 +144,9 @@ interface IRawTaskNodeSummary {
 	readonly agent_source?: 'reused' | 'created' | null;
 	readonly agent_lifecycle?: string | null;
 	readonly execution_mode?: string | null;
+	readonly worktree_path?: string | null;
+	readonly checkpoint_ref?: string | null;
+	readonly tool_executions?: readonly IRawToolExecutionEvidence[];
 	readonly selected_model_id?: string | null;
 	readonly routing_reason?: string | null;
 	readonly requires_approval?: boolean;
@@ -107,6 +165,7 @@ interface IRawMasterPlanSummary {
 	readonly approval_reasons?: readonly string[];
 	readonly verification_status?: string;
 	readonly verification_summary?: string;
+	readonly pending_approvals?: readonly IRawApprovalRequest[];
 	readonly tasks?: readonly IRawTaskNodeSummary[];
 }
 
@@ -213,6 +272,63 @@ function mapToolCall(raw: IRawToolCall): INexusToolCallItem {
 	};
 }
 
+function mapTestSummary(raw: IRawTestExecutionSummary): INexusTestExecutionSummary {
+	return {
+		framework: raw.framework,
+		command: redactNexusSecrets(raw.command),
+		passed: Boolean(raw.passed),
+		exitCode: Number(raw.exit_code ?? 0),
+		passedCount: Number(raw.passed_count ?? 0),
+		failedCount: Number(raw.failed_count ?? 0),
+		skippedCount: Number(raw.skipped_count ?? 0),
+		failedTests: Array.isArray(raw.failed_tests) ? raw.failed_tests : [],
+		failureDiagnostics: raw.failure_diagnostics ? redactNexusSecrets(raw.failure_diagnostics) : ''
+	};
+}
+
+function mapToolExecutionEvidence(raw: IRawToolExecutionEvidence): INexusToolExecutionEvidence {
+	return {
+		executionId: raw.execution_id,
+		callId: raw.call_id,
+		taskId: raw.task_id,
+		specialistId: raw.specialist_id,
+		toolId: raw.tool_id,
+		toolVersion: raw.tool_version ?? '1.0.0',
+		status: raw.status,
+		riskLevel: raw.risk_level ?? 'low',
+		approvalRequestId: raw.approval_request_id ?? null,
+		summary: redactNexusSecrets(raw.summary),
+		stdout: raw.stdout ? redactNexusSecrets(raw.stdout) : undefined,
+		stderr: raw.stderr ? redactNexusSecrets(raw.stderr) : undefined,
+		exitCode: raw.exit_code ?? null,
+		diffPreview: raw.diff_preview ? redactNexusSecrets(raw.diff_preview) : undefined,
+		modifiedFiles: Array.isArray(raw.modified_files) ? raw.modified_files : [],
+		checkpointRef: raw.checkpoint_ref ?? null,
+		testSummary: raw.test_summary ? mapTestSummary(raw.test_summary) : null,
+		errorMessage: raw.error_message ? redactNexusSecrets(raw.error_message) : null,
+		durationMs: Number(raw.duration_ms ?? 0)
+	};
+}
+
+function mapApprovalRequest(raw: IRawApprovalRequest): INexusApprovalRequest {
+	return {
+		approvalId: raw.approval_id,
+		runId: raw.run_id,
+		taskId: raw.task_id,
+		sessionId: raw.session_id,
+		specialistId: raw.specialist_id,
+		specialistDisplayName: raw.specialist_display_name,
+		toolId: raw.tool_id,
+		requestedAction: redactNexusSecrets(raw.requested_action),
+		targetResources: Array.isArray(raw.target_resources) ? raw.target_resources : [],
+		exactCommandOrChange: raw.exact_command_or_change ? redactNexusSecrets(raw.exact_command_or_change) : '',
+		riskLevel: raw.risk_level ?? 'high',
+		expectedImpact: raw.expected_impact ? redactNexusSecrets(raw.expected_impact) : '',
+		status: raw.status,
+		decisionReason: raw.decision_reason ?? null
+	};
+}
+
 function mapTaskNodeSummary(raw: IRawTaskNodeSummary): INexusTaskNodeSummary {
 	return {
 		taskId: raw.task_id,
@@ -226,6 +342,9 @@ function mapTaskNodeSummary(raw: IRawTaskNodeSummary): INexusTaskNodeSummary {
 		agentSource: raw.agent_source === 'created' || raw.agent_source === 'reused' ? raw.agent_source : null,
 		agentLifecycle: raw.agent_lifecycle ?? null,
 		executionMode: raw.execution_mode ?? null,
+		worktreePath: raw.worktree_path ?? null,
+		checkpointRef: raw.checkpoint_ref ?? null,
+		toolExecutions: Array.isArray(raw.tool_executions) ? raw.tool_executions.map(mapToolExecutionEvidence) : [],
 		selectedModelId: raw.selected_model_id ?? null,
 		routingReason: raw.routing_reason ?? null,
 		requiresApproval: Boolean(raw.requires_approval),
@@ -246,6 +365,7 @@ function mapMasterPlanSummary(raw: IRawMasterPlanSummary): INexusMasterPlanSumma
 		approvalReasons: Array.isArray(raw.approval_reasons) ? raw.approval_reasons : [],
 		verificationStatus: raw.verification_status ?? 'planning',
 		verificationSummary: raw.verification_summary ? redactNexusSecrets(raw.verification_summary) : '',
+		pendingApprovals: Array.isArray(raw.pending_approvals) ? raw.pending_approvals.map(mapApprovalRequest) : [],
 		tasks: Array.isArray(raw.tasks) ? raw.tasks.map(mapTaskNodeSummary) : []
 	};
 }
@@ -321,14 +441,14 @@ export class NexusBackendSupervisor extends Disposable {
 		const providers = raw.providers.map(mapProviderStatus);
 		const configuredProviders = providers.filter(p => p.connected).map(p => p.providerId);
 		return {
-			phase: 4,
+			phase: 5,
 			state: 'connected',
 			backendSupervisorConfigured: true,
 			configuredProviders,
 			providers,
 			sessionUsage: mapSessionUsage(raw.session_usage),
 			electronSecurityPreserved: true,
-			message: backendMessage ?? `Supervised FastAPI Master Agent & Model Gateway v${raw.version} active on 127.0.0.1:${this._port}.`,
+			message: backendMessage ?? `Supervised FastAPI Master Agent & Autonomous Execution Engine v${raw.version} active on 127.0.0.1:${this._port}.`,
 			checkedAt: Date.now()
 		};
 	}
@@ -366,6 +486,19 @@ export class NexusBackendSupervisor extends Disposable {
 	async clearSession(sessionId: string): Promise<void> {
 		await this.ensureStarted();
 		await this.requestJson('DELETE', `/v1/sessions/${encodeURIComponent(sessionId)}`);
+	}
+
+	async resolveApproval(args: INexusResolveApprovalArgs): Promise<INexusApprovalRequest> {
+		await this.ensureStarted();
+		const raw = await this.requestJson<IRawApprovalRequest>(
+			'POST',
+			`/v1/approvals/${encodeURIComponent(args.approvalId)}/resolve`,
+			{
+				decision: args.decision,
+				reason: args.reason ?? null
+			}
+		);
+		return mapApprovalRequest(raw);
 	}
 
 	async cancelStream(requestId: string): Promise<boolean> {

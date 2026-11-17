@@ -166,6 +166,9 @@ class OrchestrationTaskRow(Base):
 	agent_source: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
 	agent_lifecycle: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
 	execution_mode: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+	worktree_path: Mapped[Optional[str]] = mapped_column(String(256), nullable=True)
+	checkpoint_ref: Mapped[Optional[str]] = mapped_column(String(160), nullable=True)
+	tool_executions_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 	started_at: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 	completed_at: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 
@@ -222,3 +225,48 @@ class AuditEventRow(Base):
 	severity: Mapped[str] = mapped_column(String(24), default="info", nullable=False)
 	detail: Mapped[str] = mapped_column(Text, nullable=False)
 	created_at: Mapped[int] = mapped_column(Integer, default=_now_ms, nullable=False)
+
+
+class ToolExecutionRecordRow(Base):
+	"""Persisted structured tool execution evidence record for Phase 5 autonomous operations."""
+
+	__tablename__ = "tool_execution_records"
+
+	execution_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+	call_id: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+	run_id: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+	task_id: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+	session_id: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+	specialist_id: Mapped[str] = mapped_column(String(96), nullable=False)
+	tool_id: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+	tool_version: Mapped[str] = mapped_column(String(32), default="1.0.0", nullable=False)
+	status: Mapped[str] = mapped_column(String(32), index=True, nullable=False)
+	risk_level: Mapped[str] = mapped_column(String(24), default="low", nullable=False)
+	approval_request_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+	evidence_json: Mapped[str] = mapped_column(Text, nullable=False)
+	duration_ms: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+	created_at: Mapped[int] = mapped_column(Integer, default=_now_ms, nullable=False)
+
+
+class ApprovalRequestRow(Base):
+	"""Persisted human approval request scoped to an exact tool/command/patch fingerprint."""
+
+	__tablename__ = "approval_requests"
+
+	approval_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+	run_id: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+	task_id: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+	session_id: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+	specialist_id: Mapped[str] = mapped_column(String(96), nullable=False)
+	specialist_display_name: Mapped[str] = mapped_column(String(160), default="", nullable=False)
+	tool_id: Mapped[str] = mapped_column(String(64), nullable=False)
+	requested_action: Mapped[str] = mapped_column(Text, nullable=False)
+	target_resources_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+	exact_command_or_change: Mapped[str] = mapped_column(Text, default="", nullable=False)
+	risk_level: Mapped[str] = mapped_column(String(24), default="high", nullable=False)
+	expected_impact: Mapped[str] = mapped_column(Text, default="", nullable=False)
+	action_fingerprint: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+	status: Mapped[str] = mapped_column(String(24), default="pending", index=True, nullable=False)
+	decision_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+	created_at: Mapped[int] = mapped_column(Integer, default=_now_ms, nullable=False)
+	resolved_at: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)

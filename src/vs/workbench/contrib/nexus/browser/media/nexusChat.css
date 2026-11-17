@@ -470,7 +470,8 @@
 .nexus-plan-badge,
 .nexus-dag-specialist-badge,
 .nexus-dag-source-badge,
-.nexus-dag-mode-badge {
+.nexus-dag-mode-badge,
+.nexus-dag-checkpoint-badge {
 	display: inline-flex;
 	align-items: center;
 	padding: var(--vscode-spacing-sizeNone) var(--vscode-spacing-size60);
@@ -555,6 +556,134 @@
 	color: var(--vscode-descriptionForeground);
 	border-top: var(--vscode-strokeThickness) solid var(--vscode-widget-border);
 	padding-top: var(--vscode-spacing-size40);
+}
+
+/* Phase 5 Tool Evidence & Human Approval Cards */
+.nexus-task-tools,
+.nexus-approvals-section {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vscode-spacing-size40);
+	margin-top: var(--vscode-spacing-size40);
+}
+
+.nexus-tool-evidence,
+.nexus-approval-card {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vscode-spacing-size40);
+	padding: var(--vscode-spacing-size40) var(--vscode-spacing-size60);
+	border-radius: var(--vscode-cornerRadius-xSmall);
+	background-color: var(--vscode-textCodeBlock-background);
+	border: var(--vscode-strokeThickness) solid var(--vscode-widget-border);
+	font-size: var(--vscode-fontSize-label3);
+}
+
+.nexus-approval-card[data-status="pending"] {
+	border-color: var(--vscode-editorWarning-foreground);
+}
+
+.nexus-approval-card[data-status="approved"] {
+	border-color: var(--vscode-charts-green);
+}
+
+.nexus-approval-card[data-status="rejected"] {
+	border-color: var(--vscode-errorForeground);
+}
+
+.nexus-tool-evidence-header,
+.nexus-approval-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--vscode-spacing-size60);
+	flex-wrap: wrap;
+}
+
+.nexus-tool-evidence-id,
+.nexus-approval-title {
+	font-weight: var(--vscode-fontWeight-semiBold);
+	color: var(--vscode-editorInfo-foreground);
+}
+
+.nexus-tool-evidence-status,
+.nexus-approval-status,
+.nexus-approval-risk {
+	padding: var(--vscode-spacing-sizeNone) var(--vscode-spacing-size40);
+	border-radius: var(--vscode-cornerRadius-xSmall);
+	border: var(--vscode-strokeThickness) solid var(--vscode-widget-border);
+	color: var(--vscode-descriptionForeground);
+	font-weight: var(--vscode-fontWeight-semiBold);
+}
+
+.nexus-approval-badges {
+	display: flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size40);
+}
+
+.nexus-tool-evidence-summary,
+.nexus-approval-row {
+	color: var(--vscode-foreground);
+	line-height: 1.4;
+}
+
+.nexus-test-summary-badge {
+	font-weight: var(--vscode-fontWeight-semiBold);
+	color: var(--vscode-charts-green);
+}
+
+.nexus-test-summary-badge[data-passed="false"] {
+	color: var(--vscode-errorForeground);
+}
+
+.nexus-diff-summary,
+.nexus-terminal-summary {
+	cursor: pointer;
+	font-weight: var(--vscode-fontWeight-semiBold);
+	color: var(--vscode-descriptionForeground);
+}
+
+.nexus-diff-preview,
+.nexus-terminal-output,
+.nexus-approval-code {
+	margin: var(--vscode-spacing-size20) var(--vscode-spacing-sizeNone) var(--vscode-spacing-sizeNone);
+	padding: var(--vscode-spacing-size40);
+	border-radius: var(--vscode-cornerRadius-xSmall);
+	background-color: var(--vscode-sideBar-background);
+	font-family: monospace;
+	font-size: var(--vscode-fontSize-label3);
+	color: var(--vscode-foreground);
+	white-space: pre-wrap;
+	overflow-x: auto;
+}
+
+.nexus-approval-actions {
+	display: flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size60);
+	margin-top: var(--vscode-spacing-size20);
+}
+
+.nexus-approval-btn {
+	padding: var(--vscode-spacing-size20) var(--vscode-spacing-size80);
+	border-radius: var(--vscode-cornerRadius-xSmall);
+	border: var(--vscode-strokeThickness) solid var(--vscode-widget-border);
+	font-size: var(--vscode-fontSize-label3);
+	font-weight: var(--vscode-fontWeight-semiBold);
+	cursor: pointer;
+	background-color: var(--vscode-button-secondaryBackground);
+	color: var(--vscode-button-secondaryForeground);
+}
+
+.nexus-approval-btn.is-approve {
+	background-color: var(--vscode-button-background);
+	color: var(--vscode-button-foreground);
+}
+
+.nexus-approval-btn.is-reject {
+	color: var(--vscode-errorForeground);
+	border-color: var(--vscode-errorForeground);
 }
 
 .nexus-thinking-details {

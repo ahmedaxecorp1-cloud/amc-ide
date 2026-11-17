@@ -397,10 +397,105 @@ export class NexusChatWidget extends Disposable {
 								append(taskMeta, $('span.nexus-dag-mode-badge', undefined, task.executionMode));
 							}
 
+							if (task.checkpointRef) {
+								append(taskMeta, $('span.nexus-dag-checkpoint-badge', undefined, localize('nexus.plan.checkpointBadge', "Checkpoint: {0}", task.checkpointRef.split('/').pop() ?? task.checkpointRef)));
+							}
+
 							const depLabel = task.dependencies.length > 0
 								? localize('nexus.plan.dependsOn', "depends on: {0}", task.dependencies.join(', '))
 								: localize('nexus.plan.rootTask', "root task");
 							append(taskMeta, $('span.nexus-dag-deps', undefined, depLabel));
+
+							if (task.toolExecutions && task.toolExecutions.length > 0) {
+								const toolExecList = append(taskRow, $('.nexus-task-tools'));
+								for (const ev of task.toolExecutions) {
+									const evRow = append(toolExecList, $('.nexus-tool-evidence'));
+									evRow.dataset.status = ev.status;
+
+									const evHeader = append(evRow, $('.nexus-tool-evidence-header'));
+									append(evHeader, $('span.nexus-tool-evidence-id', undefined, ev.toolId));
+									append(evHeader, $('span.nexus-tool-evidence-status', undefined, ev.status));
+									append(evHeader, $('span.nexus-tool-evidence-summary', undefined, ev.summary));
+
+									if (ev.testSummary) {
+										const ts = ev.testSummary;
+										const testBadge = append(evRow, $('.nexus-test-summary-badge'));
+										testBadge.dataset.passed = ts.passed ? 'true' : 'false';
+										testBadge.textContent = localize(
+											'nexus.plan.testSummary',
+											"Tests ({0}): {1} · {2} passed, {3} failed (exit {4})",
+											ts.framework,
+											ts.passed ? 'PASSED' : 'FAILED',
+											ts.passedCount,
+											ts.failedCount,
+											ts.exitCode
+										);
+									}
+
+									if (ev.diffPreview) {
+										const diffDetails = append(evRow, $('details.nexus-diff-details'));
+										append(diffDetails, $('summary.nexus-diff-summary', undefined, localize('nexus.plan.diffPreviewSummary', "Diff Preview ({0})", (ev.modifiedFiles ?? []).join(', ') || ev.toolId)));
+										append(diffDetails, $('pre.nexus-diff-preview', undefined, ev.diffPreview));
+									}
+
+									if (ev.stdout || ev.stderr) {
+										const termDetails = append(evRow, $('details.nexus-terminal-details'));
+										append(termDetails, $('summary.nexus-terminal-summary', undefined, localize('nexus.plan.terminalOutputSummary', "Terminal Output (exit {0})", ev.exitCode ?? 0)));
+										const combinedOut = [ev.stdout, ev.stderr].filter(Boolean).join('\n');
+										append(termDetails, $('pre.nexus-terminal-output', undefined, combinedOut));
+									}
+								}
+							}
+						}
+					}
+
+					if (plan.pendingApprovals && plan.pendingApprovals.length > 0) {
+						const approvalsWrap = append(planBox, $('.nexus-approvals-section'));
+						for (const appr of plan.pendingApprovals) {
+							const apprCard = append(approvalsWrap, $('.nexus-approval-card'));
+							apprCard.dataset.status = appr.status;
+							apprCard.dataset.risk = appr.riskLevel;
+
+							const apprHeader = append(apprCard, $('.nexus-approval-header'));
+							append(apprHeader, $('span.nexus-approval-title', undefined, localize('nexus.approval.title', "Human Approval Gate")));
+							const apprBadges = append(apprHeader, $('.nexus-approval-badges'));
+							append(apprBadges, $('span.nexus-approval-risk', undefined, appr.riskLevel.toUpperCase()));
+							append(apprBadges, $('span.nexus-approval-status', undefined, appr.status));
+
+							append(apprCard, $('.nexus-approval-row', undefined, localize('nexus.approval.action', "Action: {0}", appr.requestedAction)));
+							append(apprCard, $('.nexus-approval-row', undefined, localize('nexus.approval.specialist', "Specialist: {0} · Tool: {1}", appr.specialistDisplayName, appr.toolId)));
+							if (appr.targetResources.length > 0) {
+								append(apprCard, $('.nexus-approval-row', undefined, localize('nexus.approval.targets', "Target Resources: {0}", appr.targetResources.join(', '))));
+							}
+							if (appr.expectedImpact) {
+								append(apprCard, $('.nexus-approval-row', undefined, localize('nexus.approval.impact', "Expected Impact: {0}", appr.expectedImpact)));
+							}
+							if (appr.exactCommandOrChange) {
+								append(apprCard, $('pre.nexus-approval-code', undefined, appr.exactCommandOrChange));
+							}
+
+							if (appr.status === 'pending') {
+								const btnRow = append(apprCard, $('.nexus-approval-actions'));
+								const approveBtn = append(btnRow, $('button.nexus-approval-btn.is-approve', {
+									type: 'button'
+								}, localize('nexus.approval.approveBtn', "Approve"))) as HTMLButtonElement;
+								const rejectBtn = append(btnRow, $('button.nexus-approval-btn.is-reject', {
+									type: 'button'
+								}, localize('nexus.approval.rejectBtn', "Reject"))) as HTMLButtonElement;
+								const cancelBtn = append(btnRow, $('button.nexus-approval-btn.is-cancel', {
+									type: 'button'
+								}, localize('nexus.approval.cancelBtn', "Cancel"))) as HTMLButtonElement;
+
+								this.turnDisposables.add(addDisposableListener(approveBtn, EventType.CLICK, () => {
+									void this.nexusService.resolveApproval(appr.approvalId, 'approve');
+								}));
+								this.turnDisposables.add(addDisposableListener(rejectBtn, EventType.CLICK, () => {
+									void this.nexusService.resolveApproval(appr.approvalId, 'reject');
+								}));
+								this.turnDisposables.add(addDisposableListener(cancelBtn, EventType.CLICK, () => {
+									void this.nexusService.resolveApproval(appr.approvalId, 'cancel');
+								}));
+							}
 						}
 					}
 

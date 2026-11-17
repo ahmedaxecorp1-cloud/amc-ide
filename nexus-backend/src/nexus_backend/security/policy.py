@@ -175,7 +175,28 @@ class WorkspacePermissionGuard:
 			return (True, None, False)
 
 		candidate = Path(raw_str)
-		resolved = (self.workspace_root / candidate).resolve() if not candidate.is_absolute() else candidate.resolve()
+		lexical_target = (self.workspace_root / candidate) if not candidate.is_absolute() else candidate
+
+		# Walk path components from workspace_root down to lexical_target to detect symlink/junction escapes.
+		try:
+			rel_parts = lexical_target.relative_to(self.workspace_root).parts
+			probe = self.workspace_root
+			for part in rel_parts:
+				probe = probe / part
+				if probe.exists() or probe.is_symlink():
+					real_probe = probe.resolve()
+					try:
+						real_probe.relative_to(self.workspace_root)
+					except ValueError:
+						return (
+							False,
+							f"Symlink or junction escape detected at '{raw_str}' -> '{real_probe.as_posix()}'.",
+							True,
+						)
+		except ValueError:
+			pass
+
+		resolved = lexical_target.resolve()
 		try:
 			resolved.relative_to(self.workspace_root)
 		except ValueError:
@@ -186,6 +207,55 @@ class WorkspacePermissionGuard:
 			)
 
 		return (True, None, False)
+
+	def check_glob_scope(
+		self,
+		candidate_path: str | Path,
+		allowed_globs: list[str],
+	) -> tuple[bool, str | None]:
+		"""Verify candidate_path matches at least one allowed glob pattern relative to workspace_root."""
+		import fnmatch
+
+		if not allowed_globs:
+			return (False, f"No write/read globs permitted for path '{candidate_path}'.")
+		if "**/*" in allowed_globs or "*" in allowed_globs:
+			return (True, None)
+
+		raw_str = str(candidate_path).strip().replace("\\", "/")
+		if self.workspace_root is not None:
+			candidate = Path(str(candidate_path).strip())
+			resolved = (self.workspace_root / candidate).resolve() if not candidate.is_absolute() else candidate.resolve()
+			try:
+				raw_str = resolved.relative_to(self.workspace_root).as_posix()
+			except ValueError:
+				return (False, f"Path '{candidate_path}' is outside workspace root.")
+
+		for glob_pat in allowed_globs:
+			norm_glob = glob_pat.replace("\\", "/").strip("/")
+			candidates_to_test = {norm_glob}
+			if "/**/" in norm_glob:
+				candidates_to_test.add(norm_glob.replace("/**/", "/"))
+			if norm_glob.startswith("**/"):
+				stripped = norm_glob[3:]
+				candidates_to_test.add(stripped)
+				if "/**/" in stripped:
+					candidates_to_test.add(stripped.replace("/**/", "/"))
+			if norm_glob.endswith("/**"):
+				prefix = norm_glob[:-3]
+				if prefix.startswith("**/"):
+					prefix_short = prefix[3:]
+					if raw_str == prefix_short or raw_str.startswith(prefix_short + "/"):
+						return (True, None)
+				if raw_str == prefix or raw_str.startswith(prefix + "/") or f"/{prefix}/" in f"/{raw_str}/":
+					return (True, None)
+
+			for pat in candidates_to_test:
+				if fnmatch.fnmatch(raw_str, pat):
+					return (True, None)
+		return (
+			False,
+			f"Path '{raw_str}' is outside specialist allowed globs {allowed_globs}.",
+		)
 
 
 class ApprovalGateDecision(BaseModel):

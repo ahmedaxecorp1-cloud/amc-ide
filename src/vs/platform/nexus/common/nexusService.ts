@@ -16,6 +16,7 @@ import {
 	createDisconnectedProviderStatuses,
 	createEmptySessionUsage,
 	getNexusProviderDescriptor,
+	INexusApprovalRequest,
 	INexusBackendHealth,
 	INexusChatHistoryItem,
 	INexusExecutionTraceStep,
@@ -26,6 +27,7 @@ import {
 	INexusTurn,
 	isNexusProviderId,
 	NEXUS_PROVIDERS,
+	NexusApprovalDecision,
 	NexusProviderId
 } from './nexusTypes.js';
 
@@ -57,6 +59,7 @@ export interface INexusService {
 	cancelActiveRequest(): Promise<boolean>;
 	clearSession(): void;
 	openProviderSettings(providerId?: NexusProviderId): void;
+	resolveApproval(approvalId: string, decision: NexusApprovalDecision, reason?: string): Promise<INexusApprovalRequest>;
 }
 
 export class NexusClientServiceBase extends Disposable implements INexusService {
@@ -96,7 +99,7 @@ export class NexusClientServiceBase extends Disposable implements INexusService 
 		this._activeProvider = isNexusProviderId(storedProvider) ? storedProvider : 'openai';
 
 		this._backendHealth = {
-			phase: 4,
+			phase: 5,
 			state: 'starting',
 			backendSupervisorConfigured: false,
 			configuredProviders: [],
@@ -177,7 +180,7 @@ export class NexusClientServiceBase extends Disposable implements INexusService 
 			const message = error instanceof Error ? redactNexusSecrets(error.message) : localize('nexus.health.ipcError', "Unable to query main-process NEXUS bridge.");
 			this.logService.error('[nexus] Failed to retrieve backend health via IPC', message);
 			const degradedHealth: INexusBackendHealth = {
-				phase: 4,
+				phase: 5,
 				state: 'error',
 				backendSupervisorConfigured: false,
 				configuredProviders: [],
@@ -223,6 +226,29 @@ export class NexusClientServiceBase extends Disposable implements INexusService 
 
 	openProviderSettings(providerId?: NexusProviderId): void {
 		this._onDidRequestOpenSettings.fire(providerId);
+	}
+
+	async resolveApproval(approvalId: string, decision: NexusApprovalDecision, reason?: string): Promise<INexusApprovalRequest> {
+		const updatedApproval = await this.bridge.resolveApproval({ approvalId, decision, reason });
+		if (!this._disposed) {
+			this._turns = this._turns.map(turn => {
+				if (!turn.masterPlan || !turn.masterPlan.pendingApprovals) {
+					return turn;
+				}
+				const nextApprovals = turn.masterPlan.pendingApprovals.map(a =>
+					a.approvalId === approvalId ? updatedApproval : a
+				);
+				return {
+					...turn,
+					masterPlan: {
+						...turn.masterPlan,
+						pendingApprovals: nextApprovals
+					}
+				};
+			});
+			this._onDidChangeTurns.fire(this.getTurns());
+		}
+		return updatedApproval;
 	}
 
 	private buildHistorySnapshot(): INexusChatHistoryItem[] {

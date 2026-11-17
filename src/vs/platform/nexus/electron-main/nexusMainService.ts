@@ -16,8 +16,10 @@ import { redactNexusSecrets } from '../common/nexusRedaction.js';
 import {
 	createDisconnectedProviderStatuses,
 	createEmptySessionUsage,
+	INexusApprovalRequest,
 	INexusBackendHealth,
 	INexusProviderConnectionStatus,
+	INexusResolveApprovalArgs,
 	INexusStartChatStreamArgs,
 	INexusStreamEvent,
 	isNexusProviderId,
@@ -103,7 +105,7 @@ export class NexusMainService extends Disposable implements INexusMainService {
 		} catch (error) {
 			const safeMessage = error instanceof Error ? redactNexusSecrets(error.message) : localize('nexus.main.backendUnavailable', "Supervised Python backend unavailable.");
 			return {
-				phase: 4,
+				phase: 5,
 				state: 'error',
 				backendSupervisorConfigured: false,
 				configuredProviders: [],
@@ -191,6 +193,11 @@ export class NexusMainService extends Disposable implements INexusMainService {
 		await this.ensureInitialized();
 		await this.supervisor.clearSession(sessionId);
 		void this.emitHealthUpdate();
+	}
+
+	async resolveApproval(args: INexusResolveApprovalArgs): Promise<INexusApprovalRequest> {
+		await this.ensureInitialized();
+		return await this.supervisor.resolveApproval(args);
 	}
 
 	private async emitHealthUpdate(): Promise<void> {
