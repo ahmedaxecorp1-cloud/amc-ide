@@ -284,16 +284,11 @@ class ModelGateway:
 			from ..orchestrator.dag import BudgetExceededError
 
 			try:
-				effective_ws = request.workspace_root or (
-					str(self.master_agent.default_workspace_root)
-					if self.master_agent.default_workspace_root
-					else None
-				)
 				plan = await self.master_agent.build_and_persist_plan(
 					session_id=request.session_id,
 					provider_id=request.provider_id,
 					prompt=request.prompt,
-					workspace_root=effective_ws,
+					workspace_root=request.workspace_root,
 					context_paths=request.context_paths,
 				)
 			except (InvalidPlanError, BudgetExceededError) as exc:

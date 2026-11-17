@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -56,6 +57,10 @@ class WorkspaceContextBundle(BaseModel):
 	prompt_injection_reasons: list[str] = Field(default_factory=list)
 	formatted_context: str = ""
 	total_chars: int = 0
+	retrieved_chunks: list[dict[str, Any]] = Field(default_factory=list)
+	retrieved_memories: list[dict[str, Any]] = Field(default_factory=list)
+	stale_memories: list[dict[str, Any]] = Field(default_factory=list)
+	index_status: dict[str, Any] | None = None
 
 
 class BoundedContextRetriever:

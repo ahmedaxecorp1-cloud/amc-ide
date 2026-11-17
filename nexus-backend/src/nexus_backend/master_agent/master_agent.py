@@ -13,6 +13,10 @@ from ..agent_registry.contracts import (
 )
 from ..agent_registry.registry import AgentRegistry
 from ..context.retriever import BoundedContextRetriever
+from ..intelligence.indexer import ProjectIndexingEngine
+from ..intelligence.memory import PersistentMemoryManager
+from ..intelligence.retriever import HybridContextRetriever
+from ..intelligence.schemas import CreateMemoryRequest, FileChangeEvent
 from ..model_gateway.adapters.base import ProviderAdapter
 from ..model_gateway.router import ModelRouter
 from ..model_gateway.schemas import ModelDescriptor, ProviderId
@@ -75,6 +79,13 @@ class MasterAgent:
 			factory=self.factory,
 			executor=executor or self.runtime,
 		)
+		self.memory_manager = PersistentMemoryManager(self.db)
+		self.indexer = ProjectIndexingEngine(self.db, self.memory_manager)
+		self.hybrid_retriever = HybridContextRetriever(
+			self.db,
+			self.indexer,
+			self.memory_manager,
+		)
 		self.default_workspace_root = default_workspace_root
 
 	def cancel_run(self, run_id: str) -> None:
@@ -97,6 +108,30 @@ class MasterAgent:
 		root_path = explicit_ws if explicit_ws is not None else self.default_workspace_root
 		retriever = BoundedContextRetriever(root_path)
 		context_bundle = retriever.retrieve(prompt, explicit_paths=context_paths)
+
+		if root_path is not None and root_path.is_dir() and not context_bundle.prompt_injection_detected:
+			hybrid_res = await self.hybrid_retriever.retrieve(
+				root_path,
+				prompt,
+				explicit_paths=context_paths,
+				auto_index=(explicit_ws is not None),
+			)
+			idx_status = await self.indexer.get_status(root_path)
+			context_bundle.retrieved_chunks = [c.model_dump() for c in hybrid_res.chunks]
+			context_bundle.retrieved_memories = [m.model_dump() for m in hybrid_res.verified_memories]
+			context_bundle.stale_memories = [m.model_dump() for m in hybrid_res.stale_memories]
+			context_bundle.index_status = idx_status.model_dump()
+			for ch in hybrid_res.chunks:
+				if ch.rel_path not in context_bundle.inspected_files:
+					context_bundle.inspected_files.append(ch.rel_path)
+			if hybrid_res.formatted_context:
+				combined = (
+					f"{context_bundle.formatted_context}\n\n{hybrid_res.formatted_context}".strip()
+					if context_bundle.formatted_context
+					else hybrid_res.formatted_context
+				)
+				context_bundle.formatted_context = combined[:8000]
+				context_bundle.total_chars = len(context_bundle.formatted_context)
 
 		if context_bundle.denied_paths:
 			await self.db.record_audit_event(
@@ -126,8 +161,8 @@ class MasterAgent:
 			)
 			raise
 
-		if explicit_ws is not None:
-			plan.workspace_root = explicit_ws.as_posix()
+		if root_path is not None:
+			plan.workspace_root = root_path.as_posix()
 		if task_tool_actions:
 			for node in plan.tasks:
 				if node.task_id in task_tool_actions:
@@ -207,6 +242,37 @@ class MasterAgent:
 			budget_dict=plan.budget.model_dump(),
 			report_dict=report.model_dump(),
 		)
+
+		if verification.status == "verified_completed" and plan.workspace_root:
+			ws_path = Path(plan.workspace_root)
+			if ws_path.is_dir():
+				touched_files: list[str] = list(plan.context_bundle.inspected_files)
+				modified_events: list[FileChangeEvent] = []
+				for node in executed_nodes:
+					for ev in node.tool_executions or []:
+						for mf in ev.get("modified_files") or []:
+							if mf not in touched_files:
+								touched_files.append(mf)
+							modified_events.append(FileChangeEvent(event_type="modify", rel_path=mf))
+				try:
+					if modified_events:
+						await self.indexer.apply_file_events(ws_path, modified_events)
+					await self.memory_manager.create_or_update_memory(
+						CreateMemoryRequest(
+							workspace_root=plan.workspace_root,
+							category="task_result",
+							title=f"Completed ({plan.analysis.intent}): {plan.user_prompt[:80]}",
+							content=f"{plan.analysis.desired_outcome} — {verification.summary}",
+							summary_type="verified_fact",
+							confidence=1.0,
+							verification_status="verified",
+							source_provenance=f"run:{plan.run_id}",
+							related_files=touched_files,
+						)
+					)
+				except Exception:
+					pass
+
 		return report
 
 	def evaluate_results(
@@ -314,6 +380,9 @@ class MasterAgent:
 			"verification_status": verification.status if verification else "planning",
 			"verification_summary": verification.summary if verification else "Preparing dependency DAG and specialist assignments...",
 			"pending_approvals": pending_approvals or [],
+			"retrieved_memories": plan.context_bundle.retrieved_memories,
+			"stale_memories": plan.context_bundle.stale_memories,
+			"index_status": plan.context_bundle.index_status,
 			"tasks": [
 				{
 					"task_id": t.task_id,

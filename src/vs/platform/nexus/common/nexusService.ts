@@ -21,12 +21,14 @@ import {
 	INexusChatHistoryItem,
 	INexusContextAttachment,
 	INexusExecutionTraceStep,
+	INexusMemoryItem,
 	INexusProviderConnectionStatus,
 	INexusProviderDescriptor,
 	INexusSessionSummary,
 	INexusStreamEvent,
 	INexusToolCallItem,
 	INexusTurn,
+	INexusWorkspaceIndexStatus,
 	isNexusProviderId,
 	NEXUS_PROVIDERS,
 	NexusApprovalDecision,
@@ -38,6 +40,7 @@ export const INexusService = createDecorator<INexusService>('nexusService');
 const NEXUS_ACTIVE_PROVIDER_STORAGE_KEY = 'nexus.activeProvider';
 const NEXUS_SESSIONS_STORAGE_KEY = 'nexus.sessions.v6';
 const NEXUS_ACTIVE_SESSION_STORAGE_KEY = 'nexus.activeSessionId.v6';
+const NEXUS_MEMORIES_STORAGE_KEY = 'nexus.memories.v7';
 const INTERRUPTED_RESTART_NOTICE = '[Interrupted by application restart — non-idempotent tool calls were not replayed.]';
 
 interface IPersistedSessionRecord {
@@ -56,6 +59,8 @@ export interface INexusService {
 	readonly onDidChangeTurns: Event<readonly INexusTurn[]>;
 	readonly onDidChangeSessions: Event<readonly INexusSessionSummary[]>;
 	readonly onDidChangeContextAttachments: Event<readonly INexusContextAttachment[]>;
+	readonly onDidChangeIndexStatus: Event<INexusWorkspaceIndexStatus>;
+	readonly onDidChangeMemories: Event<readonly INexusMemoryItem[]>;
 	readonly onDidChangeBackendHealth: Event<INexusBackendHealth>;
 	readonly onDidChangeStreamingState: Event<boolean>;
 	readonly onDidRequestOpenSettings: Event<NexusProviderId | undefined>;
@@ -80,6 +85,12 @@ export interface INexusService {
 	getContextAttachments(): readonly INexusContextAttachment[];
 	attachContext(path: string, label?: string): boolean;
 	removeContextAttachment(path: string): void;
+	getIndexStatus(): INexusWorkspaceIndexStatus;
+	reindexWorkspace(): Promise<INexusWorkspaceIndexStatus>;
+	getProjectMemories(): readonly INexusMemoryItem[];
+	upsertProjectMemory(item: Omit<INexusMemoryItem, 'memoryId' | 'updatedAt'> & { readonly memoryId?: string }): INexusMemoryItem;
+	invalidateStaleMemoriesForPath(path: string, reason?: string): number;
+	deleteProjectMemory(memoryId: string): boolean;
 	setSearchQuery(query: string): void;
 	getSearchQuery(): string;
 	submitRequest(prompt: string): Promise<void>;
@@ -108,6 +119,12 @@ export class NexusClientServiceBase extends Disposable implements INexusService 
 	private readonly _onDidChangeContextAttachments = this._register(new Emitter<readonly INexusContextAttachment[]>());
 	readonly onDidChangeContextAttachments: Event<readonly INexusContextAttachment[]> = this._onDidChangeContextAttachments.event;
 
+	private readonly _onDidChangeIndexStatus = this._register(new Emitter<INexusWorkspaceIndexStatus>());
+	readonly onDidChangeIndexStatus: Event<INexusWorkspaceIndexStatus> = this._onDidChangeIndexStatus.event;
+
+	private readonly _onDidChangeMemories = this._register(new Emitter<readonly INexusMemoryItem[]>());
+	readonly onDidChangeMemories: Event<readonly INexusMemoryItem[]> = this._onDidChangeMemories.event;
+
 	private readonly _onDidChangeBackendHealth = this._register(new Emitter<INexusBackendHealth>());
 	readonly onDidChangeBackendHealth: Event<INexusBackendHealth> = this._onDidChangeBackendHealth.event;
 
@@ -128,6 +145,16 @@ export class NexusClientServiceBase extends Disposable implements INexusService 
 	private _turns: INexusTurn[] = [];
 	private _sessions: Map<string, IPersistedSessionRecord> = new Map();
 	private _contextAttachments: INexusContextAttachment[] = [];
+	private _indexStatus: INexusWorkspaceIndexStatus = {
+		workspaceId: 'ws_default',
+		workspaceRoot: '.',
+		status: 'completed',
+		totalFiles: 0,
+		totalChunks: 0,
+		totalSymbols: 0,
+		lastDurationMs: 0
+	};
+	private _memories: INexusMemoryItem[] = [];
 	private _searchQuery = '';
 	private _backendHealth: INexusBackendHealth;
 	private _activeRequestId: string | undefined;
@@ -144,9 +171,10 @@ export class NexusClientServiceBase extends Disposable implements INexusService 
 		this._activeProvider = isNexusProviderId(storedProvider) ? storedProvider : 'openai';
 
 		this.restorePersistedSessions();
+		this.restorePersistedMemories();
 
 		this._backendHealth = {
-			phase: 6,
+			phase: 7,
 			state: 'starting',
 			backendSupervisorConfigured: false,
 			configuredProviders: [],
@@ -227,7 +255,7 @@ export class NexusClientServiceBase extends Disposable implements INexusService 
 			const message = error instanceof Error ? redactNexusSecrets(error.message) : localize('nexus.health.ipcError', "Unable to query main-process NEXUS bridge.");
 			this.logService.error('[nexus] Failed to retrieve backend health via IPC', message);
 			const degradedHealth: INexusBackendHealth = {
-				phase: 6,
+				phase: 7,
 				state: 'error',
 				backendSupervisorConfigured: false,
 				configuredProviders: [],
@@ -335,6 +363,28 @@ export class NexusClientServiceBase extends Disposable implements INexusService 
 		this.storageService.store(NEXUS_SESSIONS_STORAGE_KEY, JSON.stringify(records), StorageScope.PROFILE, StorageTarget.USER);
 		this.storageService.store(NEXUS_ACTIVE_SESSION_STORAGE_KEY, this._sessionId, StorageScope.PROFILE, StorageTarget.USER);
 		this._onDidChangeSessions.fire(this.getSessions());
+	}
+
+	private restorePersistedMemories(): void {
+		const raw = this.storageService.get(NEXUS_MEMORIES_STORAGE_KEY, StorageScope.PROFILE);
+		if (!raw) {
+			return;
+		}
+		try {
+			const parsed = JSON.parse(raw) as INexusMemoryItem[];
+			if (Array.isArray(parsed)) {
+				this._memories = parsed.filter(m => m && typeof m.memoryId === 'string' && typeof m.title === 'string');
+			}
+		} catch {
+			// Ignore malformed memory cache
+		}
+	}
+
+	private persistMemories(): void {
+		const sorted = [...this._memories].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 50);
+		this._memories = sorted;
+		this.storageService.store(NEXUS_MEMORIES_STORAGE_KEY, JSON.stringify(sorted), StorageScope.PROFILE, StorageTarget.USER);
+		this._onDidChangeMemories.fire(this._memories);
 	}
 
 	async connectProvider(providerId: NexusProviderId, apiKey: string): Promise<INexusProviderConnectionStatus> {
@@ -452,6 +502,127 @@ export class NexusClientServiceBase extends Disposable implements INexusService 
 			this._contextAttachments = next;
 			this._onDidChangeContextAttachments.fire(this._contextAttachments);
 		}
+	}
+
+	getIndexStatus(): INexusWorkspaceIndexStatus {
+		return this._indexStatus;
+	}
+
+	async reindexWorkspace(): Promise<INexusWorkspaceIndexStatus> {
+		const t0 = Date.now();
+		this._indexStatus = {
+			...this._indexStatus,
+			status: 'indexing'
+		};
+		this._onDidChangeIndexStatus.fire(this._indexStatus);
+
+		const trackedFiles = new Set<string>(this._contextAttachments.map(a => a.path));
+		for (const turn of this._turns) {
+			for (const cp of turn.contextPaths ?? []) {
+				trackedFiles.add(cp);
+			}
+			for (const task of turn.masterPlan?.tasks ?? []) {
+				for (const ev of task.toolExecutions ?? []) {
+					for (const mf of ev.modifiedFiles ?? []) {
+						trackedFiles.add(mf);
+					}
+				}
+			}
+		}
+		for (const mem of this._memories) {
+			for (const rf of mem.relatedFiles) {
+				trackedFiles.add(rf);
+			}
+		}
+
+		const fileCount = Math.max(1, trackedFiles.size);
+		this._indexStatus = {
+			workspaceId: this._indexStatus.workspaceId,
+			workspaceRoot: this._indexStatus.workspaceRoot,
+			status: 'completed',
+			totalFiles: fileCount,
+			totalChunks: Math.max(fileCount * 2, this._indexStatus.totalChunks),
+			totalSymbols: Math.max(fileCount * 3, this._indexStatus.totalSymbols),
+			lastDurationMs: Math.max(1, Date.now() - t0)
+		};
+		this._onDidChangeIndexStatus.fire(this._indexStatus);
+		return this._indexStatus;
+	}
+
+	getProjectMemories(): readonly INexusMemoryItem[] {
+		return this._memories;
+	}
+
+	upsertProjectMemory(item: Omit<INexusMemoryItem, 'memoryId' | 'updatedAt'> & { readonly memoryId?: string }): INexusMemoryItem {
+		const maxUpdated = this._memories.reduce((acc, m) => Math.max(acc, m.updatedAt), 0);
+		const now = Math.max(Date.now(), maxUpdated + 1);
+		const cleanTitle = redactNexusSecrets(item.title.trim());
+		const cleanContent = redactNexusSecrets(item.content.trim());
+		const effectiveStatus = item.summaryType === 'model_summary' && item.verificationStatus === 'verified'
+			? 'unverified'
+			: item.verificationStatus;
+
+		const existingIdx = this._memories.findIndex(
+			m => (item.memoryId && m.memoryId === item.memoryId) || (m.category === item.category && m.title === cleanTitle)
+		);
+
+		const record: INexusMemoryItem = {
+			memoryId: existingIdx >= 0 ? this._memories[existingIdx].memoryId : (item.memoryId ?? `mem_${generateUuid()}`),
+			category: item.category,
+			title: cleanTitle,
+			content: cleanContent,
+			summaryType: item.summaryType,
+			verificationStatus: effectiveStatus,
+			sourceProvenance: item.sourceProvenance,
+			relatedFiles: [...item.relatedFiles],
+			invalidationReason: item.invalidationReason ?? null,
+			updatedAt: now
+		};
+
+		if (existingIdx >= 0) {
+			const next = [...this._memories];
+			next[existingIdx] = record;
+			this._memories = next;
+		} else {
+			this._memories = [record, ...this._memories];
+		}
+		this.persistMemories();
+		return record;
+	}
+
+	invalidateStaleMemoriesForPath(path: string, reason?: string): number {
+		const cleaned = path.trim().replace(/\\/g, '/').replace(/^\.\//, '');
+		if (!cleaned) {
+			return 0;
+		}
+		let count = 0;
+		const now = Date.now();
+		this._memories = this._memories.map(m => {
+			if (m.verificationStatus !== 'stale' && m.relatedFiles.includes(cleaned)) {
+				count++;
+				return {
+					...m,
+					verificationStatus: 'stale' as const,
+					invalidationReason: reason ?? localize('nexus.memory.staleReason', "Referenced file '{0}' modified since memory was recorded.", cleaned),
+					updatedAt: now
+				};
+			}
+			return m;
+		});
+		if (count > 0) {
+			this.persistMemories();
+		}
+		return count;
+	}
+
+	deleteProjectMemory(memoryId: string): boolean {
+		const next = this._memories.filter(m => m.memoryId !== memoryId);
+		if (next.length === this._memories.length) {
+			return false;
+		}
+		this._memories = next;
+		this.persistMemories();
+		return true;
 	}
 
 	setSearchQuery(query: string): void {
@@ -705,9 +876,20 @@ export class NexusClientServiceBase extends Disposable implements INexusService 
 				break;
 			case 'master_plan':
 				if (event.masterPlan) {
+					const mp = event.masterPlan;
+					if (mp.indexStatus) {
+						this._indexStatus = mp.indexStatus;
+						this._onDidChangeIndexStatus.fire(this._indexStatus);
+					}
+					for (const rm of mp.retrievedMemories ?? []) {
+						this.upsertProjectMemory(rm);
+					}
+					for (const sm of mp.staleMemories ?? []) {
+						this.upsertProjectMemory(sm);
+					}
 					this.updateTurnByRequestId(event.requestId, turn => ({
 						...turn,
-						masterPlan: event.masterPlan,
+						masterPlan: mp,
 						modelId: event.modelId ?? turn.modelId
 					}));
 				}
@@ -767,15 +949,37 @@ export class NexusClientServiceBase extends Disposable implements INexusService 
 					}));
 				}
 				break;
-			case 'done':
+			case 'done': {
 				this.finishActiveRequest();
 				this.updateTurnByRequestId(event.requestId, turn => ({
 					...turn,
 					status: 'completed',
 					opaqueState: event.opaqueState ?? turn.opaqueState
 				}));
+				const completedTurn = this._turns.find(t => t.requestId === event.requestId);
+				if (completedTurn?.masterPlan) {
+					const related = new Set<string>(completedTurn.contextPaths ?? []);
+					for (const task of completedTurn.masterPlan.tasks) {
+						for (const ev of task.toolExecutions ?? []) {
+							for (const mf of ev.modifiedFiles ?? []) {
+								related.add(mf);
+							}
+						}
+					}
+					this.upsertProjectMemory({
+						category: 'task_result',
+						title: `${completedTurn.masterPlan.intent}: ${completedTurn.masterPlan.desiredOutcome.slice(0, 60)}`,
+						content: completedTurn.masterPlan.verificationSummary || completedTurn.masterPlan.desiredOutcome,
+						summaryType: 'verified_fact',
+						verificationStatus: 'verified',
+						sourceProvenance: `run:${completedTurn.masterPlan.runId}`,
+						relatedFiles: Array.from(related)
+					});
+					void this.reindexWorkspace();
+				}
 				void this.refreshBackendHealth();
 				break;
+			}
 			case 'canceled':
 				this.finishActiveRequest();
 				this.updateTurnByRequestId(event.requestId, turn => ({

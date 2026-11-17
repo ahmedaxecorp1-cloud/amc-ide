@@ -274,3 +274,127 @@ class ApprovalRequestRow(Base):
 	decision_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 	created_at: Mapped[int] = mapped_column(Integer, default=_now_ms, nullable=False)
 	resolved_at: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+
+
+class IndexedWorkspaceRow(Base):
+	"""Persisted metadata and index versioning for each indexed workspace folder."""
+
+	__tablename__ = "indexed_workspaces"
+
+	workspace_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+	workspace_root: Mapped[str] = mapped_column(String(512), unique=True, index=True, nullable=False)
+	index_version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+	status: Mapped[str] = mapped_column(String(24), default="idle", nullable=False)
+	total_files: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+	total_chunks: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+	total_symbols: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+	git_head_sha: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+	last_indexed_at: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+	last_duration_ms: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+
+class IndexedFileRow(Base):
+	"""Persisted file metadata and SHA-256 content hash for incremental workspace indexing."""
+
+	__tablename__ = "indexed_files"
+	__table_args__ = (UniqueConstraint("workspace_id", "rel_path", name="uq_ws_file_path"),)
+
+	id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+	workspace_id: Mapped[str] = mapped_column(
+		String(64),
+		ForeignKey("indexed_workspaces.workspace_id", ondelete="CASCADE"),
+		index=True,
+		nullable=False,
+	)
+	rel_path: Mapped[str] = mapped_column(String(512), index=True, nullable=False)
+	content_hash: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+	size_bytes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+	mtime_ns: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+	language: Mapped[str] = mapped_column(String(32), default="other", nullable=False)
+	language_support_level: Mapped[str] = mapped_column(String(48), default="text_chunk_only", nullable=False)
+	indexed_at: Mapped[int] = mapped_column(Integer, default=_now_ms, nullable=False)
+
+
+class IndexedChunkRow(Base):
+	"""Persisted bounded source code chunks mirrored into SQLite FTS5 for hybrid retrieval."""
+
+	__tablename__ = "indexed_chunks"
+
+	chunk_id: Mapped[str] = mapped_column(String(96), primary_key=True)
+	workspace_id: Mapped[str] = mapped_column(
+		String(64),
+		ForeignKey("indexed_workspaces.workspace_id", ondelete="CASCADE"),
+		index=True,
+		nullable=False,
+	)
+	rel_path: Mapped[str] = mapped_column(String(512), index=True, nullable=False)
+	chunk_index: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+	start_line: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+	end_line: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+	symbol_context: Mapped[Optional[str]] = mapped_column(String(256), nullable=True)
+	content: Mapped[str] = mapped_column(Text, nullable=False)
+	token_estimate: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+	content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
+class IndexedSymbolRow(Base):
+	"""Persisted symbol definitions (classes, functions, methods, interfaces, types) per file."""
+
+	__tablename__ = "indexed_symbols"
+
+	id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+	workspace_id: Mapped[str] = mapped_column(
+		String(64),
+		ForeignKey("indexed_workspaces.workspace_id", ondelete="CASCADE"),
+		index=True,
+		nullable=False,
+	)
+	rel_path: Mapped[str] = mapped_column(String(512), index=True, nullable=False)
+	name: Mapped[str] = mapped_column(String(160), index=True, nullable=False)
+	qualified_name: Mapped[str] = mapped_column(String(256), index=True, nullable=False)
+	kind: Mapped[str] = mapped_column(String(32), index=True, nullable=False)
+	line: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+	end_line: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+	signature: Mapped[str] = mapped_column(Text, nullable=False)
+	docstring: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+
+class IndexedDependencyRow(Base):
+	"""Persisted file-level import and dependency edges for dependency-aware context retrieval."""
+
+	__tablename__ = "indexed_dependencies"
+
+	id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+	workspace_id: Mapped[str] = mapped_column(
+		String(64),
+		ForeignKey("indexed_workspaces.workspace_id", ondelete="CASCADE"),
+		index=True,
+		nullable=False,
+	)
+	source_path: Mapped[str] = mapped_column(String(512), index=True, nullable=False)
+	imported_module: Mapped[str] = mapped_column(String(256), nullable=False)
+	resolved_target_path: Mapped[Optional[str]] = mapped_column(String(512), index=True, nullable=True)
+	import_kind: Mapped[str] = mapped_column(String(32), default="import", nullable=False)
+
+
+class ProjectMemoryRow(Base):
+	"""Scoped, provenance-tracked persistent project memory record with file-hash invalidation."""
+
+	__tablename__ = "project_memories"
+
+	memory_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+	workspace_id: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+	workspace_root: Mapped[str] = mapped_column(String(512), nullable=False)
+	category: Mapped[str] = mapped_column(String(48), index=True, nullable=False)
+	title: Mapped[str] = mapped_column(String(256), nullable=False)
+	content: Mapped[str] = mapped_column(Text, nullable=False)
+	summary_type: Mapped[str] = mapped_column(String(32), default="verified_fact", nullable=False)
+	confidence: Mapped[float] = mapped_column(Float, default=1.0, nullable=False)
+	verification_status: Mapped[str] = mapped_column(String(24), default="verified", index=True, nullable=False)
+	source_provenance: Mapped[str] = mapped_column(String(128), nullable=False)
+	related_files_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+	source_file_hashes_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+	invalidation_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+	expires_at: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+	created_at: Mapped[int] = mapped_column(Integer, default=_now_ms, nullable=False)
+	updated_at: Mapped[int] = mapped_column(Integer, default=_now_ms, nullable=False)

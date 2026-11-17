@@ -1249,3 +1249,160 @@
 	color: var(--vscode-descriptionForeground);
 	font-size: var(--vscode-fontSize-body2);
 }
+
+/* Phase 7: Project Intelligence & Persistent Memory UI */
+.nexus-intel-bar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--vscode-spacing-size60);
+	padding-top: var(--vscode-spacing-size40);
+}
+
+.nexus-index-status-badge {
+	font-size: var(--vscode-fontSize-label3);
+	color: var(--vscode-descriptionForeground);
+}
+
+.nexus-intel-actions {
+	display: flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size40);
+}
+
+.nexus-reindex-btn,
+.nexus-memory-toggle-btn,
+.nexus-memory-delete-btn {
+	padding: var(--vscode-spacing-size20) var(--vscode-spacing-size60);
+	border-radius: var(--vscode-cornerRadius-small);
+	border: var(--vscode-strokeThickness) solid var(--vscode-widget-border);
+	background-color: var(--vscode-button-secondaryBackground);
+	color: var(--vscode-button-secondaryForeground);
+	font-size: var(--vscode-fontSize-label3);
+	font-weight: var(--vscode-fontWeight-semiBold);
+	cursor: pointer;
+}
+
+.nexus-memory-toggle-btn.is-active {
+	background-color: var(--vscode-button-background);
+	color: var(--vscode-button-foreground);
+}
+
+.nexus-reindex-btn:hover,
+.nexus-memory-toggle-btn:hover,
+.nexus-memory-delete-btn:hover {
+	background-color: var(--vscode-button-secondaryHoverBackground);
+}
+
+.nexus-memory-panel {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vscode-spacing-size60);
+	padding: var(--vscode-spacing-size80) var(--vscode-spacing-size120);
+	border-bottom: var(--vscode-strokeThickness) solid var(--vscode-sideBar-border);
+	background-color: var(--vscode-editorWidget-background);
+	max-height: 220px;
+	overflow-y: auto;
+}
+
+.nexus-memory-panel[hidden] {
+	display: none;
+}
+
+.nexus-memory-panel-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+}
+
+.nexus-memory-panel-title {
+	font-size: var(--vscode-fontSize-label2);
+	font-weight: var(--vscode-fontWeight-semiBold);
+	color: var(--vscode-foreground);
+}
+
+.nexus-memory-empty {
+	margin: 0;
+	font-size: var(--vscode-fontSize-label3);
+	color: var(--vscode-descriptionForeground);
+}
+
+.nexus-memory-list {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vscode-spacing-size60);
+}
+
+.nexus-memory-card {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vscode-spacing-size40);
+	padding: var(--vscode-spacing-size60);
+	border-radius: var(--vscode-cornerRadius-small);
+	border: var(--vscode-strokeThickness) solid var(--vscode-widget-border);
+	background-color: var(--vscode-sideBar-background);
+}
+
+.nexus-memory-card[data-status="stale"] {
+	border-color: var(--vscode-editorWarning-foreground);
+}
+
+.nexus-memory-card-top {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--vscode-spacing-size60);
+}
+
+.nexus-memory-badges {
+	display: flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size40);
+}
+
+.nexus-memory-category,
+.nexus-memory-status,
+.nexus-plan-memory-pill {
+	padding: 0 var(--vscode-spacing-size40);
+	border-radius: var(--vscode-cornerRadius-small);
+	background-color: var(--vscode-textCodeBlock-background);
+	border: var(--vscode-strokeThickness) solid var(--vscode-widget-border);
+	font-size: var(--vscode-fontSize-label3);
+	font-weight: var(--vscode-fontWeight-semiBold);
+	color: var(--vscode-foreground);
+}
+
+.nexus-memory-title {
+	font-size: var(--vscode-fontSize-label2);
+	font-weight: var(--vscode-fontWeight-semiBold);
+	color: var(--vscode-foreground);
+}
+
+.nexus-memory-content {
+	font-size: var(--vscode-fontSize-label3);
+	color: var(--vscode-descriptionForeground);
+}
+
+.nexus-memory-files,
+.nexus-plan-memories {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--vscode-spacing-size40);
+}
+
+.nexus-plan-memories-label {
+	font-size: var(--vscode-fontSize-label3);
+	font-weight: var(--vscode-fontWeight-semiBold);
+	color: var(--vscode-descriptionForeground);
+}
+
+.nexus-stale-memory-warning {
+	padding: var(--vscode-spacing-size40) var(--vscode-spacing-size60);
+	border-radius: var(--vscode-cornerRadius-small);
+	border: var(--vscode-strokeThickness) solid var(--vscode-editorWarning-foreground);
+	background-color: var(--vscode-textCodeBlock-background);
+	color: var(--vscode-editorWarning-foreground);
+	font-size: var(--vscode-fontSize-label3);
+	font-weight: var(--vscode-fontWeight-semiBold);
+}

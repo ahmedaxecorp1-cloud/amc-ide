@@ -27,8 +27,14 @@ from .models import (
 	ChatSessionRow,
 	ChatTurnRow,
 	DiscoveredModelRow,
+	IndexedChunkRow,
+	IndexedDependencyRow,
+	IndexedFileRow,
+	IndexedSymbolRow,
+	IndexedWorkspaceRow,
 	OrchestrationRunRow,
 	OrchestrationTaskRow,
+	ProjectMemoryRow,
 	ProviderStateRow,
 	RegisteredAgentRow,
 	ToolExecutionRecordRow,
@@ -102,6 +108,13 @@ class DatabaseManager:
 					text(f"ALTER TABLE chat_turns ADD COLUMN {col_name} TEXT")
 				)
 
+		await conn.execute(
+			text(
+				"CREATE VIRTUAL TABLE IF NOT EXISTS indexed_chunks_fts "
+				"USING fts5(chunk_id UNINDEXED, workspace_id UNINDEXED, rel_path, symbol_context, content)"
+			)
+		)
+
 	async def recover_interrupted_executions(self) -> dict[str, int]:
 		"""Mark interrupted running turns/tasks as canceled/failed on startup without replaying non-idempotent tools."""
 		recovered_turns = 0
@@ -142,6 +155,14 @@ class DatabaseManager:
 				run.status = "interrupted_restart"
 				run.updated_at = now_ms
 				recovered_runs += 1
+
+			indexing_ws = (
+				await session.execute(
+					select(IndexedWorkspaceRow).where(IndexedWorkspaceRow.status == "indexing")
+				)
+			).scalars().all()
+			for ws in indexing_ws:
+				ws.status = "idle"
 
 			await session.commit()
 

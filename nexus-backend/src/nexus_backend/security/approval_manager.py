@@ -6,14 +6,16 @@ import hashlib
 import json
 import time
 import uuid
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from ..storage.database import DatabaseManager
 from ..storage.models import ApprovalRequestRow
 from .redactor import default_redactor
+
+if TYPE_CHECKING:
+	from ..storage.database import DatabaseManager
 
 ApprovalDecision = Literal["approve", "reject", "cancel"]
 ApprovalStatus = Literal["pending", "approved", "rejected", "canceled"]

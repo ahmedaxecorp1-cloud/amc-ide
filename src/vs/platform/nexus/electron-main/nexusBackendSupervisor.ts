@@ -17,6 +17,7 @@ import {
 	INexusApprovalRequest,
 	INexusBackendHealth,
 	INexusMasterPlanSummary,
+	INexusMemoryItem,
 	INexusModelSummary,
 	INexusProviderConnectionStatus,
 	INexusResolveApprovalArgs,
@@ -28,6 +29,7 @@ import {
 	INexusToolCallItem,
 	INexusToolExecutionEvidence,
 	INexusUsageMetrics,
+	INexusWorkspaceIndexStatus,
 	isNexusProviderId,
 	NexusExecutionStageStatus,
 	NexusMetadataProvenance,
@@ -154,6 +156,29 @@ interface IRawTaskNodeSummary {
 	readonly result_summary?: string | null;
 }
 
+interface IRawMemoryItem {
+	readonly memory_id: string;
+	readonly category: string;
+	readonly title: string;
+	readonly content: string;
+	readonly summary_type?: 'verified_fact' | 'model_summary' | 'user_preference';
+	readonly verification_status?: 'verified' | 'unverified' | 'stale' | 'invalidated';
+	readonly source_provenance?: string;
+	readonly related_files?: readonly string[];
+	readonly invalidation_reason?: string | null;
+	readonly updated_at?: number;
+}
+
+interface IRawWorkspaceIndexStatus {
+	readonly workspace_id: string;
+	readonly workspace_root: string;
+	readonly status: 'idle' | 'indexing' | 'completed' | 'canceled' | 'error';
+	readonly total_files?: number;
+	readonly total_chunks?: number;
+	readonly total_symbols?: number;
+	readonly last_duration_ms?: number;
+}
+
 interface IRawMasterPlanSummary {
 	readonly run_id: string;
 	readonly intent: string;
@@ -166,6 +191,9 @@ interface IRawMasterPlanSummary {
 	readonly verification_status?: string;
 	readonly verification_summary?: string;
 	readonly pending_approvals?: readonly IRawApprovalRequest[];
+	readonly retrieved_memories?: readonly IRawMemoryItem[];
+	readonly stale_memories?: readonly IRawMemoryItem[];
+	readonly index_status?: IRawWorkspaceIndexStatus | null;
 	readonly tasks?: readonly IRawTaskNodeSummary[];
 }
 
@@ -353,6 +381,33 @@ function mapTaskNodeSummary(raw: IRawTaskNodeSummary): INexusTaskNodeSummary {
 	};
 }
 
+function mapMemoryItem(raw: IRawMemoryItem): INexusMemoryItem {
+	return {
+		memoryId: raw.memory_id,
+		category: raw.category,
+		title: redactNexusSecrets(raw.title),
+		content: redactNexusSecrets(raw.content),
+		summaryType: raw.summary_type ?? 'verified_fact',
+		verificationStatus: raw.verification_status ?? 'verified',
+		sourceProvenance: raw.source_provenance ?? 'workspace',
+		relatedFiles: Array.isArray(raw.related_files) ? raw.related_files : [],
+		invalidationReason: raw.invalidation_reason ? redactNexusSecrets(raw.invalidation_reason) : null,
+		updatedAt: Number(raw.updated_at ?? Date.now())
+	};
+}
+
+function mapWorkspaceIndexStatus(raw: IRawWorkspaceIndexStatus): INexusWorkspaceIndexStatus {
+	return {
+		workspaceId: raw.workspace_id,
+		workspaceRoot: raw.workspace_root,
+		status: raw.status ?? 'completed',
+		totalFiles: Number(raw.total_files ?? 0),
+		totalChunks: Number(raw.total_chunks ?? 0),
+		totalSymbols: Number(raw.total_symbols ?? 0),
+		lastDurationMs: Number(raw.last_duration_ms ?? 0)
+	};
+}
+
 function mapMasterPlanSummary(raw: IRawMasterPlanSummary): INexusMasterPlanSummary {
 	return {
 		runId: raw.run_id,
@@ -366,6 +421,9 @@ function mapMasterPlanSummary(raw: IRawMasterPlanSummary): INexusMasterPlanSumma
 		verificationStatus: raw.verification_status ?? 'planning',
 		verificationSummary: raw.verification_summary ? redactNexusSecrets(raw.verification_summary) : '',
 		pendingApprovals: Array.isArray(raw.pending_approvals) ? raw.pending_approvals.map(mapApprovalRequest) : [],
+		retrievedMemories: Array.isArray(raw.retrieved_memories) ? raw.retrieved_memories.map(mapMemoryItem) : [],
+		staleMemories: Array.isArray(raw.stale_memories) ? raw.stale_memories.map(mapMemoryItem) : [],
+		indexStatus: raw.index_status ? mapWorkspaceIndexStatus(raw.index_status) : undefined,
 		tasks: Array.isArray(raw.tasks) ? raw.tasks.map(mapTaskNodeSummary) : []
 	};
 }
@@ -441,14 +499,14 @@ export class NexusBackendSupervisor extends Disposable {
 		const providers = raw.providers.map(mapProviderStatus);
 		const configuredProviders = providers.filter(p => p.connected).map(p => p.providerId);
 		return {
-			phase: 6,
+			phase: 7,
 			state: 'connected',
 			backendSupervisorConfigured: true,
 			configuredProviders,
 			providers,
 			sessionUsage: mapSessionUsage(raw.session_usage),
 			electronSecurityPreserved: true,
-			message: backendMessage ?? `Supervised FastAPI Master Agent & Autonomous Execution Engine v${raw.version} active on 127.0.0.1:${this._port}.`,
+			message: backendMessage ?? `Supervised FastAPI Master Agent & Project Intelligence Engine v${raw.version} active on 127.0.0.1:${this._port}.`,
 			checkedAt: Date.now()
 		};
 	}

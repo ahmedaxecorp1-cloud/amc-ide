@@ -483,4 +483,44 @@ suite('NexusService', () => {
 		assert.strictEqual(lastRecovered.status, 'canceled');
 		assert.strictEqual(lastRecovered.content.includes('non-idempotent tool calls were not replayed'), true);
 	});
+
+	test('manages project intelligence index status, persistent memories, stale invalidation, and secret redaction', async () => {
+		const { service } = createHarness();
+
+		const mem = service.upsertProjectMemory({
+			category: 'architecture',
+			title: 'Service Layer Pattern',
+			content: 'Uses DI decorators (redacted sk-proj-secretKey9876543210123456).',
+			summaryType: 'verified_fact',
+			verificationStatus: 'verified',
+			sourceProvenance: 'user',
+			relatedFiles: ['src/app.py']
+		});
+		assert.strictEqual(mem.content.includes('sk-proj-secretKey'), false);
+		assert.strictEqual(mem.verificationStatus, 'verified');
+
+		// Model summaries cannot claim verified status automatically
+		const modelMem = service.upsertProjectMemory({
+			category: 'implementation_history',
+			title: 'Model Summary',
+			content: 'Summary of module.',
+			summaryType: 'model_summary',
+			verificationStatus: 'verified',
+			sourceProvenance: 'model',
+			relatedFiles: []
+		});
+		assert.strictEqual(modelMem.verificationStatus, 'unverified');
+
+		// Invalidate stale memories when underlying file changes
+		const invalidated = service.invalidateStaleMemoriesForPath('src/app.py');
+		assert.strictEqual(invalidated, 1);
+		const updatedMem = service.getProjectMemories().find(m => m.memoryId === mem.memoryId)!;
+		assert.strictEqual(updatedMem.verificationStatus, 'stale');
+
+		// Reindex workspace and delete memory
+		const idxStatus = await service.reindexWorkspace();
+		assert.strictEqual(idxStatus.status, 'completed');
+		assert.strictEqual(service.deleteProjectMemory(modelMem.memoryId), true);
+		assert.strictEqual(service.getProjectMemories().length, 1);
+	});
 });

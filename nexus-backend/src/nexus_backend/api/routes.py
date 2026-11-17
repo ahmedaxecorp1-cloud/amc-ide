@@ -35,6 +35,17 @@ from ..security.approval_manager import ApprovalDecision, ApprovalRequest, Appro
 from ..security.auth import SessionAuthVerifier
 from ..security.policy import ExecutionBudget
 from ..tools.schemas import ToolCallRequest, ToolDefinition, ToolExecutionEvidence
+from ..intelligence.retriever import run_intelligence_benchmark
+from ..intelligence.schemas import (
+	CreateMemoryRequest,
+	FileChangeEvent,
+	HybridRetrievalResult,
+	IndexBenchmarkMetrics,
+	MemoryCategory,
+	MemoryRecord,
+	UpdateMemoryRequest,
+	WorkspaceIndexStatus,
+)
 
 
 class MasterPlanRequest(BaseModel):
@@ -70,6 +81,40 @@ class UpsertSessionRequest(BaseModel):
 	session_id: str
 	active_provider: ProviderId = "openai"
 	title: str | None = None
+
+
+class TriggerIndexRequest(BaseModel):
+	"""Payload accepted by POST /v1/intelligence/index."""
+
+	workspace_root: str
+	incremental: bool = True
+	extra_exclusions: list[str] = Field(default_factory=list)
+
+
+class FileEventsIndexRequest(BaseModel):
+	"""Payload accepted by POST /v1/intelligence/index/events."""
+
+	workspace_root: str
+	events: list[FileChangeEvent] = Field(default_factory=list)
+
+
+class HybridRetrieveApiRequest(BaseModel):
+	"""Payload accepted by POST /v1/intelligence/retrieve."""
+
+	workspace_root: str
+	query: str
+	explicit_paths: list[str] = Field(default_factory=list)
+	max_tokens_budget: int = 1600
+	max_chunks: int = 8
+	auto_index: bool = True
+
+
+class BenchmarkApiRequest(BaseModel):
+	"""Payload accepted by POST /v1/intelligence/benchmark."""
+
+	workspace_root: str
+	sample_query: str = "architecture symbols and dependencies"
+	max_tokens_budget: int = 1200
 
 
 class CreateSpecialistRequest(BaseModel):
@@ -130,7 +175,7 @@ def create_app(gateway: ModelGateway, auth_verifier: SessionAuthVerifier) -> Fas
 		statuses = await gateway.get_all_statuses()
 		usage = await gateway.get_usage_summary()
 		return {
-			"phase": 6,
+			"phase": 7,
 			"status": "connected",
 			"version": __version__,
 			"providers": [s.model_dump() for s in statuses],
@@ -355,6 +400,111 @@ def create_app(gateway: ModelGateway, auth_verifier: SessionAuthVerifier) -> Fas
 	@app.post("/v1/recovery/restart-check", dependencies=auth_dep)
 	async def trigger_restart_recovery() -> dict[str, int]:
 		return await gateway.db.recover_interrupted_executions()
+
+	@app.post("/v1/intelligence/index", dependencies=auth_dep)
+	async def index_workspace_endpoint(body: TriggerIndexRequest) -> WorkspaceIndexStatus:
+		try:
+			return await gateway.master_agent.indexer.index_workspace(
+				body.workspace_root,
+				incremental=body.incremental,
+				extra_exclusions=body.extra_exclusions,
+			)
+		except ValueError as exc:
+			raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+	@app.post("/v1/intelligence/index/events", dependencies=auth_dep)
+	async def apply_index_file_events(body: FileEventsIndexRequest) -> WorkspaceIndexStatus:
+		try:
+			return await gateway.master_agent.indexer.apply_file_events(
+				body.workspace_root,
+				body.events,
+			)
+		except ValueError as exc:
+			raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+	@app.post("/v1/intelligence/index/cancel", dependencies=auth_dep)
+	async def cancel_workspace_indexing(workspace_root: str) -> dict[str, Any]:
+		canceled = gateway.master_agent.indexer.cancel_indexing(workspace_root)
+		return {"workspace_root": workspace_root, "canceled": canceled}
+
+	@app.get("/v1/intelligence/status", dependencies=auth_dep)
+	async def get_workspace_index_status(workspace_root: str) -> WorkspaceIndexStatus:
+		return await gateway.master_agent.indexer.get_status(workspace_root)
+
+	@app.post("/v1/intelligence/retrieve", dependencies=auth_dep)
+	async def retrieve_hybrid_context(body: HybridRetrieveApiRequest) -> HybridRetrievalResult:
+		return await gateway.master_agent.hybrid_retriever.retrieve(
+			body.workspace_root,
+			body.query,
+			explicit_paths=body.explicit_paths,
+			max_tokens_budget=body.max_tokens_budget,
+			max_chunks=body.max_chunks,
+			auto_index=body.auto_index,
+		)
+
+	@app.post("/v1/intelligence/benchmark", dependencies=auth_dep)
+	async def benchmark_intelligence(body: BenchmarkApiRequest) -> IndexBenchmarkMetrics:
+		return await run_intelligence_benchmark(
+			gateway.db,
+			body.workspace_root,
+			sample_query=body.sample_query,
+			max_tokens_budget=body.max_tokens_budget,
+		)
+
+	@app.get("/v1/memories", dependencies=auth_dep)
+	async def list_project_memories(
+		workspace_root: str,
+		category: MemoryCategory | None = None,
+		include_stale: bool = True,
+	) -> list[MemoryRecord]:
+		return await gateway.master_agent.memory_manager.list_memories(
+			workspace_root,
+			category=category,
+			include_stale=include_stale,
+		)
+
+	@app.post("/v1/memories", dependencies=auth_dep)
+	async def create_project_memory(body: CreateMemoryRequest) -> MemoryRecord:
+		try:
+			return await gateway.master_agent.memory_manager.create_or_update_memory(body)
+		except ValueError as exc:
+			raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+	@app.patch("/v1/memories/{memory_id}", dependencies=auth_dep)
+	async def update_project_memory(
+		memory_id: str,
+		body: UpdateMemoryRequest,
+		workspace_root: str | None = None,
+	) -> MemoryRecord:
+		try:
+			return await gateway.master_agent.memory_manager.update_memory(
+				memory_id,
+				body,
+				workspace_root=workspace_root,
+			)
+		except ValueError as exc:
+			code = 404 if "not found" in str(exc).lower() else 400
+			raise HTTPException(status_code=code, detail=str(exc)) from exc
+
+	@app.delete("/v1/memories/{memory_id}", dependencies=auth_dep)
+	async def delete_project_memory(
+		memory_id: str,
+		workspace_root: str | None = None,
+	) -> dict[str, Any]:
+		deleted = await gateway.master_agent.memory_manager.delete_memory(
+			memory_id,
+			workspace_root=workspace_root,
+		)
+		if not deleted:
+			raise HTTPException(status_code=404, detail=f"Memory '{memory_id}' not found.")
+		return {"deleted": True, "memory_id": memory_id}
+
+	@app.post("/v1/memories/validate", dependencies=auth_dep)
+	async def validate_project_memories(workspace_root: str) -> dict[str, Any]:
+		invalidated = await gateway.master_agent.memory_manager.validate_workspace_memories(
+			workspace_root
+		)
+		return {"workspace_root": workspace_root, "stale_memories_invalidated": invalidated}
 
 	@app.get("/v1/master/runs/{run_id}", dependencies=auth_dep)
 	async def get_master_run(run_id: str) -> dict[str, Any]:

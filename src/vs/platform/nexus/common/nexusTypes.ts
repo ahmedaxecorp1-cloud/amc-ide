@@ -197,6 +197,29 @@ export interface INexusTaskNodeSummary {
 	readonly resultSummary?: string | null;
 }
 
+export interface INexusWorkspaceIndexStatus {
+	readonly workspaceId: string;
+	readonly workspaceRoot: string;
+	readonly status: 'idle' | 'indexing' | 'completed' | 'canceled' | 'error';
+	readonly totalFiles: number;
+	readonly totalChunks: number;
+	readonly totalSymbols: number;
+	readonly lastDurationMs: number;
+}
+
+export interface INexusMemoryItem {
+	readonly memoryId: string;
+	readonly category: string;
+	readonly title: string;
+	readonly content: string;
+	readonly summaryType: 'verified_fact' | 'model_summary' | 'user_preference';
+	readonly verificationStatus: 'verified' | 'unverified' | 'stale' | 'invalidated';
+	readonly sourceProvenance: string;
+	readonly relatedFiles: readonly string[];
+	readonly invalidationReason?: string | null;
+	readonly updatedAt: number;
+}
+
 export interface INexusMasterPlanSummary {
 	readonly runId: string;
 	readonly intent: string;
@@ -209,6 +232,9 @@ export interface INexusMasterPlanSummary {
 	readonly verificationStatus: string;
 	readonly verificationSummary: string;
 	readonly pendingApprovals?: readonly INexusApprovalRequest[];
+	readonly retrievedMemories?: readonly INexusMemoryItem[];
+	readonly staleMemories?: readonly INexusMemoryItem[];
+	readonly indexStatus?: INexusWorkspaceIndexStatus;
 	readonly tasks: readonly INexusTaskNodeSummary[];
 }
 
@@ -260,7 +286,7 @@ export interface INexusTurn {
 }
 
 export interface INexusBackendHealth {
-	readonly phase: 2 | 3 | 4 | 5 | 6;
+	readonly phase: 2 | 3 | 4 | 5 | 6 | 7;
 	readonly state: NexusBackendConnectionState;
 	readonly backendSupervisorConfigured: boolean;
 	readonly configuredProviders: readonly NexusProviderId[];

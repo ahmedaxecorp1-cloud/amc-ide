@@ -12,7 +12,7 @@ import { Disposable, DisposableStore } from '../../../../base/common/lifecycle.j
 import { ThemeIcon } from '../../../../base/common/themables.js';
 import { localize } from '../../../../nls.js';
 import { INexusService } from '../../../../platform/nexus/common/nexusService.js';
-import { getNexusProviderDescriptor, INexusBackendHealth, INexusContextAttachment, INexusSessionSummary, INexusTurn, isNexusProviderId } from '../../../../platform/nexus/common/nexusTypes.js';
+import { getNexusProviderDescriptor, INexusBackendHealth, INexusContextAttachment, INexusMemoryItem, INexusSessionSummary, INexusTurn, INexusWorkspaceIndexStatus, isNexusProviderId } from '../../../../platform/nexus/common/nexusTypes.js';
 import { nexusClearIcon, nexusSendIcon, nexusSettingsIcon, nexusStopIcon, nexusViewIcon } from './nexusIcons.js';
 import { NexusProviderSettingsWidget } from './nexusProviderSettingsWidget.js';
 import { NexusTraceWidget } from './nexusTraceWidget.js';
@@ -29,6 +29,10 @@ export class NexusChatWidget extends Disposable {
 	private readonly sessionSwitcherEl: HTMLElement;
 	private readonly newSessionBtnEl: HTMLButtonElement;
 	private readonly searchInputEl: HTMLInputElement;
+	private readonly indexStatusBadgeEl: HTMLElement;
+	private readonly reindexBtnEl: HTMLButtonElement;
+	private readonly memoryToggleBtnEl: HTMLButtonElement;
+	private readonly memoryPanelEl: HTMLElement;
 	private readonly settingsWidget: NexusProviderSettingsWidget;
 	private readonly streamElement: HTMLElement;
 	private readonly contextInputEl: HTMLInputElement;
@@ -42,7 +46,9 @@ export class NexusChatWidget extends Disposable {
 	private readonly turnDisposables = this._register(new DisposableStore());
 	private readonly sessionDisposables = this._register(new DisposableStore());
 	private readonly contextDisposables = this._register(new DisposableStore());
+	private readonly memoryDisposables = this._register(new DisposableStore());
 	private readonly expandedTraceTurnIds = new Set<string>();
+	private memoryExpanded = false;
 	private showAllHistory = false;
 	private submitting = false;
 
@@ -101,6 +107,22 @@ export class NexusChatWidget extends Disposable {
 			placeholder: localize('nexus.chat.searchPlaceholder', "Search turns..."),
 			'aria-label': localize('nexus.chat.searchAriaLabel', "Search conversation")
 		})) as HTMLInputElement;
+
+		const intelBar = append(header, $('.nexus-intel-bar'));
+		this.indexStatusBadgeEl = append(intelBar, $('span.nexus-index-status-badge'));
+		const intelActions = append(intelBar, $('.nexus-intel-actions'));
+		this.reindexBtnEl = append(intelActions, $('button.nexus-reindex-btn', {
+			type: 'button',
+			title: localize('nexus.intel.reindexTitle', "Incrementally reindex workspace files and symbols")
+		}, localize('nexus.intel.reindexBtn', "Reindex"))) as HTMLButtonElement;
+		this.memoryToggleBtnEl = append(intelActions, $('button.nexus-memory-toggle-btn', {
+			type: 'button',
+			'aria-expanded': 'false',
+			title: localize('nexus.intel.memoryTitle', "Inspect and manage persistent project memories")
+		}, localize('nexus.intel.memoryBtn', "Memory (0)"))) as HTMLButtonElement;
+
+		this.memoryPanelEl = append(this.rootElement, $('.nexus-memory-panel'));
+		this.memoryPanelEl.hidden = true;
 
 		this.settingsWidget = this._register(new NexusProviderSettingsWidget(
 			this.rootElement,
@@ -169,12 +191,25 @@ export class NexusChatWidget extends Disposable {
 		this.syncStreamingControls(this.nexusService.isStreaming());
 		this.renderSessionSwitcher(this.nexusService.getSessions());
 		this.renderContextAttachments(this.nexusService.getContextAttachments());
+		this.renderIndexStatus(this.nexusService.getIndexStatus());
+		this.renderMemoryPanel(this.nexusService.getProjectMemories());
 		this.renderTurns(this.nexusService.getTurns());
 	}
 
 	private registerEvents(): void {
 		this._register(addDisposableListener(this.settingsToggleBtn, EventType.CLICK, () => {
 			this.settingsWidget.setExpanded(!this.settingsWidget.isExpanded(), this.nexusService.getActiveProvider());
+		}));
+
+		this._register(addDisposableListener(this.reindexBtnEl, EventType.CLICK, () => {
+			void this.nexusService.reindexWorkspace();
+		}));
+
+		this._register(addDisposableListener(this.memoryToggleBtnEl, EventType.CLICK, () => {
+			this.memoryExpanded = !this.memoryExpanded;
+			this.memoryPanelEl.hidden = !this.memoryExpanded;
+			this.memoryToggleBtnEl.setAttribute('aria-expanded', this.memoryExpanded ? 'true' : 'false');
+			this.memoryToggleBtnEl.classList.toggle('is-active', this.memoryExpanded);
 		}));
 
 		this._register(addDisposableListener(this.providerSelectEl, EventType.CHANGE, () => {
@@ -243,6 +278,14 @@ export class NexusChatWidget extends Disposable {
 
 		this._register(this.nexusService.onDidChangeContextAttachments(attachments => {
 			this.renderContextAttachments(attachments);
+		}));
+
+		this._register(this.nexusService.onDidChangeIndexStatus(status => {
+			this.renderIndexStatus(status);
+		}));
+
+		this._register(this.nexusService.onDidChangeMemories(memories => {
+			this.renderMemoryPanel(memories);
 		}));
 
 		this._register(this.nexusService.onDidChangeTurns(turns => {
@@ -327,6 +370,76 @@ export class NexusChatWidget extends Disposable {
 			this.contextDisposables.add(addDisposableListener(removeBtn, EventType.CLICK, () => {
 				this.nexusService.removeContextAttachment(att.path);
 			}));
+		}
+	}
+
+	private renderIndexStatus(status: INexusWorkspaceIndexStatus): void {
+		this.indexStatusBadgeEl.dataset.status = status.status;
+		if (status.status === 'indexing') {
+			this.indexStatusBadgeEl.textContent = localize('nexus.intel.indexing', "Indexing workspace...");
+		} else {
+			this.indexStatusBadgeEl.textContent = localize(
+				'nexus.intel.indexReady',
+				"Index Ready · {0} files · {1} symbols",
+				status.totalFiles,
+				status.totalSymbols
+			);
+		}
+	}
+
+	private renderMemoryPanel(memories: readonly INexusMemoryItem[]): void {
+		this.memoryDisposables.clear();
+		clearNode(this.memoryPanelEl);
+		const staleCount = memories.filter(m => m.verificationStatus === 'stale').length;
+		this.memoryToggleBtnEl.textContent = staleCount > 0
+			? localize('nexus.intel.memoryBtnStale', "Memory ({0} · {1} stale)", memories.length, staleCount)
+			: localize('nexus.intel.memoryBtnCount', "Memory ({0})", memories.length);
+
+		const header = append(this.memoryPanelEl, $('.nexus-memory-panel-header'));
+		append(header, $('span.nexus-memory-panel-title', undefined, localize('nexus.intel.memoryPanelTitle', "Project Memory (Workspace-Scoped)")));
+
+		if (memories.length === 0) {
+			append(this.memoryPanelEl, $('p.nexus-memory-empty', undefined, localize('nexus.intel.memoryEmpty', "No project memories recorded yet. Verified task outcomes are persisted automatically.")));
+			return;
+		}
+
+		const list = append(this.memoryPanelEl, $('.nexus-memory-list'));
+		for (const mem of memories) {
+			const card = append(list, $('.nexus-memory-card'));
+			card.dataset.status = mem.verificationStatus;
+
+			const top = append(card, $('.nexus-memory-card-top'));
+			const badges = append(top, $('.nexus-memory-badges'));
+			append(badges, $('span.nexus-memory-category', undefined, mem.category));
+			append(badges, $('span.nexus-memory-status', undefined, mem.verificationStatus));
+
+			const deleteBtn = append(top, $('button.nexus-memory-delete-btn', {
+				type: 'button',
+				title: localize('nexus.intel.deleteMemoryTitle', "Delete memory record")
+			}, localize('nexus.intel.deleteMemoryBtn', "Delete"))) as HTMLButtonElement;
+			this.memoryDisposables.add(addDisposableListener(deleteBtn, EventType.CLICK, () => {
+				this.nexusService.deleteProjectMemory(mem.memoryId);
+			}));
+
+			append(card, $('.nexus-memory-title', undefined, mem.title));
+			append(card, $('.nexus-memory-content', undefined, mem.content));
+
+			if (mem.verificationStatus === 'stale' && mem.invalidationReason) {
+				append(card, $('.nexus-stale-memory-warning', undefined, localize('nexus.intel.staleWarning', "Stale Memory Warning: {0}", mem.invalidationReason)));
+			}
+
+			if (mem.relatedFiles.length > 0) {
+				const filesRow = append(card, $('.nexus-memory-files'));
+				for (const rf of mem.relatedFiles) {
+					const pill = append(filesRow, $('button.nexus-file-ref-pill', {
+						type: 'button',
+						title: localize('nexus.intel.openMemoryFile', "Open {0}", rf)
+					}, rf)) as HTMLButtonElement;
+					this.memoryDisposables.add(addDisposableListener(pill, EventType.CLICK, () => {
+						this.nexusService.openWorkspaceFile(rf);
+					}));
+				}
+			}
 		}
 	}
 
@@ -551,6 +664,20 @@ export class NexusChatWidget extends Disposable {
 					append(badgeRow, $('span.nexus-plan-status', undefined, plan.verificationStatus));
 
 					append(planBox, $('.nexus-plan-outcome', undefined, plan.desiredOutcome));
+
+					if (plan.retrievedMemories && plan.retrievedMemories.length > 0) {
+						const memRow = append(planBox, $('.nexus-plan-memories'));
+						append(memRow, $('span.nexus-plan-memories-label', undefined, localize('nexus.plan.retrievedMemories', "Verified Memory Context ({0}):", plan.retrievedMemories.length)));
+						for (const rm of plan.retrievedMemories) {
+							append(memRow, $('span.nexus-plan-memory-pill', undefined, `${rm.category}: ${rm.title}`));
+						}
+					}
+
+					if (plan.staleMemories && plan.staleMemories.length > 0) {
+						for (const sm of plan.staleMemories) {
+							append(planBox, $('.nexus-stale-memory-warning', undefined, localize('nexus.plan.staleMemoryNotice', "Stale Context Invalidated ({0}): {1}", sm.title, sm.invalidationReason ?? 'underlying file modified')));
+						}
+					}
 
 					if (plan.acceptanceCriteria && plan.acceptanceCriteria.length > 0) {
 						const analysisDetails = append(planBox, $('details.nexus-plan-analysis-details'));

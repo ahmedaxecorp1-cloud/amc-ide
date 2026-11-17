@@ -446,5 +446,23 @@ suite('NexusChatWidget', () => {
 		searchInput.value = 'nonexistent_query_xyz';
 		searchInput.dispatchEvent(new Event('input'));
 		assert.ok(container.querySelector('.nexus-search-empty'));
+
+		// Inspect Project Memory drawer, stale warning, reindex, and delete controls
+		service.invalidateStaleMemoriesForPath('src/service.py', 'src/service.py modified on disk');
+		const memToggleBtn = container.querySelector('.nexus-memory-toggle-btn') as HTMLButtonElement;
+		assert.ok(memToggleBtn.textContent?.includes('stale'));
+		memToggleBtn.click();
+		const memPanel = container.querySelector('.nexus-memory-panel') as HTMLElement;
+		assert.strictEqual(memPanel.hidden, false);
+		assert.ok(memPanel.querySelector('.nexus-stale-memory-warning'));
+
+		const reindexBtn = container.querySelector('.nexus-reindex-btn') as HTMLButtonElement;
+		reindexBtn.click();
+		await new Promise(resolve => setTimeout(resolve, 10));
+		assert.ok(container.querySelector('.nexus-index-status-badge')?.textContent?.includes('Index Ready'));
+
+		const delBtn = memPanel.querySelector('.nexus-memory-delete-btn') as HTMLButtonElement;
+		delBtn.click();
+		assert.strictEqual(service.getProjectMemories().length, 0);
 	});
 });
