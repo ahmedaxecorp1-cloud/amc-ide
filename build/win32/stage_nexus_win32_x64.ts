@@ -43,31 +43,34 @@ function copyDirFiltered(src: string, dest: string, skipDirNames: Set<string>): 
 	}
 }
 
-console.log(`[stage-nexus-win32] Cleaning and staging ${destRoot}...`);
-if (fs.existsSync(destRoot)) {
+const isIncremental = process.argv.includes('--incremental') && fs.existsSync(path.join(destRoot, 'NEXUS.exe'));
+console.log(`[stage-nexus-win32] Staging ${destRoot} (incremental=${isIncremental})...`);
+if (!isIncremental && fs.existsSync(destRoot)) {
 	fs.rmSync(destRoot, { recursive: true, force: true });
 }
 fs.mkdirSync(appRoot, { recursive: true });
 
 // 1. Copy Electron runtime from .build/electron
-const electronSrc = path.join(repoRoot, '.build', 'electron');
-const excludedRootFiles = new Set(['electron_proxy.exe', 'version', 'LICENSE']);
-for (const entry of fs.readdirSync(electronSrc, { withFileTypes: true })) {
-	if (excludedRootFiles.has(entry.name)) {
-		continue;
-	}
-	const srcPath = path.join(electronSrc, entry.name);
-	const dstPath = path.join(destRoot, entry.name);
-	if (entry.name === 'resources') {
-		fs.mkdirSync(dstPath, { recursive: true });
-		for (const resEntry of fs.readdirSync(srcPath, { withFileTypes: true })) {
-			if (resEntry.name === 'default_app.asar') {
-				continue;
-			}
-			fs.cpSync(path.join(srcPath, resEntry.name), path.join(dstPath, resEntry.name), { recursive: true, force: true });
+if (!isIncremental) {
+	const electronSrc = path.join(repoRoot, '.build', 'electron');
+	const excludedRootFiles = new Set(['electron_proxy.exe', 'version', 'LICENSE']);
+	for (const entry of fs.readdirSync(electronSrc, { withFileTypes: true })) {
+		if (excludedRootFiles.has(entry.name)) {
+			continue;
 		}
-	} else {
-		fs.cpSync(srcPath, dstPath, { recursive: true, force: true });
+		const srcPath = path.join(electronSrc, entry.name);
+		const dstPath = path.join(destRoot, entry.name);
+		if (entry.name === 'resources') {
+			fs.mkdirSync(dstPath, { recursive: true });
+			for (const resEntry of fs.readdirSync(srcPath, { withFileTypes: true })) {
+				if (resEntry.name === 'default_app.asar') {
+					continue;
+				}
+				fs.cpSync(path.join(srcPath, resEntry.name), path.join(dstPath, resEntry.name), { recursive: true, force: true });
+			}
+		} else {
+			fs.cpSync(srcPath, dstPath, { recursive: true, force: true });
+		}
 	}
 }
 
@@ -105,11 +108,29 @@ fs.writeFileSync(
 	'utf8'
 );
 
+function patchUnpackedNodeModulesReferences(dir: string): void {
+	for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+		const fullPath = path.join(dir, entry.name);
+		if (entry.isDirectory()) {
+			patchUnpackedNodeModulesReferences(fullPath);
+		} else if (entry.isFile() && entry.name.endsWith('.js')) {
+			const raw = fs.readFileSync(fullPath, 'utf8');
+			if (raw.includes('node_modules.asar')) {
+				const patched = raw
+					.replaceAll('node_modules.asar.unpacked', 'node_modules')
+					.replaceAll('node_modules.asar', 'node_modules');
+				fs.writeFileSync(fullPath, patched, 'utf8');
+			}
+		}
+	}
+}
+
 // 3. Copy bundled desktop client (out-vscode-min -> resources/app/out)
 console.log('[stage-nexus-win32] Copying bundled client (out-vscode-min -> resources/app/out)...');
 const outSrc = path.join(repoRoot, 'out-vscode-min');
 const outDest = path.join(appRoot, 'out');
 fs.cpSync(outSrc, outDest, { recursive: true, force: true });
+patchUnpackedNodeModulesReferences(outDest);
 const dtsDestDir = path.join(outDest, 'vscode-dts');
 fs.mkdirSync(dtsDestDir, { recursive: true });
 fs.copyFileSync(path.join(repoRoot, 'src', 'vscode-dts', 'vscode.d.ts'), path.join(dtsDestDir, 'vscode.d.ts'));
@@ -163,20 +184,22 @@ for (const docFile of ['LICENSE.txt', 'ThirdPartyNotices.txt']) {
 }
 
 // 6. Copy production node_modules into resources/app/node_modules
-console.log('[stage-nexus-win32] Copying production node_modules...');
-const prodDeps = getProductionDependencies(repoRoot);
-const skipNodeModuleDirs = new Set(['.bin', 'test', 'tests', '.github', 'obj']);
-for (const dep of prodDeps) {
-	const relFolder = path.relative(repoRoot, dep.folder);
-	if (
-		relFolder.includes('foundry-local-sdk') ||
-		relFolder.includes('copilot-sdk-darwin') ||
-		relFolder.includes('copilot-sdk-linux')
-	) {
-		continue;
+if (!isIncremental || !fs.existsSync(path.join(appRoot, 'node_modules', '@vscode', 'ripgrep-universal'))) {
+	console.log('[stage-nexus-win32] Copying production node_modules...');
+	const prodDeps = getProductionDependencies(repoRoot);
+	const skipNodeModuleDirs = new Set(['.bin', 'test', 'tests', '.github', 'obj']);
+	for (const dep of prodDeps) {
+		const relFolder = path.relative(repoRoot, dep.folder);
+		if (
+			relFolder.includes('foundry-local-sdk') ||
+			relFolder.includes('copilot-sdk-darwin') ||
+			relFolder.includes('copilot-sdk-linux')
+		) {
+			continue;
+		}
+		const targetFolder = path.join(appRoot, relFolder);
+		copyDirFiltered(dep.source, targetFolder, skipNodeModuleDirs);
 	}
-	const targetFolder = path.join(appRoot, relFolder);
-	copyDirFiltered(dep.source, targetFolder, skipNodeModuleDirs);
 }
 
 // 7. Write package.json, product.json, and inline package metadata into bootstrap entrypoints
@@ -232,12 +255,14 @@ for (const entryJs of ['main.js', 'mainImpl.js', 'cli.js', 'bootstrap-fork.js'])
 }
 
 // 8. Bundle standalone NEXUS Python 3.14 FastAPI + SQLite FTS5 distribution
-console.log('[stage-nexus-win32] Bundling nexus-backend-dist into resources/app/nexus-backend-dist...');
 const backendDistSrc = path.join(repoRoot, '.build', 'nexus-backend-dist');
 const backendDistDst = path.join(appRoot, 'nexus-backend-dist');
 if (!fs.existsSync(backendDistSrc)) {
 	throw new Error(`Missing standalone backend distribution at ${backendDistSrc}`);
 }
-fs.cpSync(backendDistSrc, backendDistDst, { recursive: true, force: true });
+if (!isIncremental || !fs.existsSync(path.join(backendDistDst, 'nexus-backend-engine.exe'))) {
+	console.log('[stage-nexus-win32] Bundling nexus-backend-dist into resources/app/nexus-backend-dist...');
+	fs.cpSync(backendDistSrc, backendDistDst, { recursive: true, force: true });
+}
 
 console.log(`[stage-nexus-win32] Successfully staged packaged application at ${destRoot}`);

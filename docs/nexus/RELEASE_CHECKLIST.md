@@ -10,7 +10,7 @@
 
 | Artifact | Path | Size | SHA-256 Checksum | Signing Status |
 |---|---|---|---|---|
-| **Windows x64 User Installer (`.exe`)** | `d:\AMC-IDE\.build\win32-x64\user-setup\NEXUSIDESetup-x64-user-1.147.0.exe` | `403.54 MB` | `6638817A0993B22FEE02F5943217318E0F12E83DB0D85EA502347C3AD4F86F26` | Unsigned (No Authenticode cert in build env) |
+| **Windows x64 User Installer (`.exe`)** | `d:\AMC-IDE\.build\win32-x64\user-setup\NEXUSIDESetup-x64-user-1.147.0.exe` | `444.31 MB` | `22D1A527FD00D0C0325644F11246B487CC8E96465E8BA27D1F9A3EE09C923C58` | Unsigned (No Authenticode cert in build env) |
 | **Staged Windows x64 Desktop Executable** | `D:\VSCode-win32-x64\NEXUS.exe` | `181.25 MB` | `C5940F4E5B4DDFBFC07B8022E866E4F33697DE0D20D37744A47BA1C1F27228C3` | Unsigned |
 | **Bundled Standalone Python Backend Engine** | `d:\AMC-IDE\.build\nexus-backend-dist\nexus-backend-engine.exe` | `0.10 MB` (`151.4 MB` total dist) | `03168C01B7B7491423350E82C26FEE71F35B43694D1319D3C668BDA6903A0C38` | Unsigned |
 | **Bundled SQLite3 + FTS5 Native Library** | `d:\AMC-IDE\.build\nexus-backend-dist\DLLs\sqlite3.dll` | `1.84 MB` | Bundled inside `nexus-backend-dist` | Official Python 3.14.6 Windows x64 build |
