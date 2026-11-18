@@ -57,7 +57,7 @@ class StubNexusBridge extends Disposable implements INexusMainBridgeService {
 	async getBackendHealth(): Promise<INexusBackendHealth> {
 		const providers = NEXUS_PROVIDERS.map(p => this.statuses.get(p.id)!);
 		return {
-			phase: 2,
+			phase: 8,
 			state: 'connected',
 			backendSupervisorConfigured: true,
 			configuredProviders: providers.filter(p => p.connected).map(p => p.providerId),
@@ -67,6 +67,10 @@ class StubNexusBridge extends Disposable implements INexusMainBridgeService {
 			message: 'Supervised FastAPI Model Gateway active.',
 			checkedAt: 2000
 		};
+	}
+
+	fireBackendHealth(health: INexusBackendHealth): void {
+		this._onDidChangeBackendHealth.fire(health);
 	}
 
 	async connectProvider(providerId: NexusProviderId, apiKey: string): Promise<INexusProviderConnectionStatus> {
@@ -464,5 +468,36 @@ suite('NexusChatWidget', () => {
 		const delBtn = memPanel.querySelector('.nexus-memory-delete-btn') as HTMLButtonElement;
 		delBtn.click();
 		assert.strictEqual(service.getProjectMemories().length, 0);
+	});
+
+	test('handles Phase 8 backend supervisor disconnected and recovery health transitions cleanly', async () => {
+		const { container, service, bridge } = mountWidget();
+		await service.refreshBackendHealth();
+
+		assert.strictEqual(service.getBackendHealth().phase, 8);
+		assert.strictEqual(service.getBackendHealth().electronSecurityPreserved, true);
+
+		const badge = container.querySelector('.nexus-status-pill') as HTMLElement;
+		assert.strictEqual(badge.dataset.state, 'connected');
+		assert.ok(badge.textContent?.includes('Backend Connected'));
+
+		bridge.fireBackendHealth({
+			phase: 8,
+			state: 'error',
+			backendSupervisorConfigured: true,
+			configuredProviders: [],
+			providers: [],
+			sessionUsage: createEmptySessionUsage(),
+			electronSecurityPreserved: true,
+			message: 'Supervised FastAPI backend exited unexpectedly.',
+			checkedAt: 3000
+		});
+
+		assert.strictEqual(badge.dataset.state, 'error');
+		assert.ok(badge.textContent?.includes('Backend Error'));
+
+		bridge.fireBackendHealth(await bridge.getBackendHealth());
+		assert.strictEqual(badge.dataset.state, 'connected');
+		assert.ok(badge.textContent?.includes('Backend Connected'));
 	});
 });

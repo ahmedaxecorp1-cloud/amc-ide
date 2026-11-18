@@ -499,7 +499,7 @@ export class NexusBackendSupervisor extends Disposable {
 		const providers = raw.providers.map(mapProviderStatus);
 		const configuredProviders = providers.filter(p => p.connected).map(p => p.providerId);
 		return {
-			phase: 7,
+			phase: 8,
 			state: 'connected',
 			backendSupervisorConfigured: true,
 			configuredProviders,
@@ -646,10 +646,14 @@ export class NexusBackendSupervisor extends Disposable {
 		const appRoot = this.environmentMainService.appRoot;
 		const candidates = isWindows
 			? [
+				join(appRoot, 'nexus-backend-dist', 'nexus-backend-engine.exe'),
+				join(appRoot, '.build', 'nexus-backend-dist', 'nexus-backend-engine.exe'),
 				join(appRoot, '.build', 'nexus-venv', 'Scripts', 'python.exe'),
 				join(appRoot, 'nexus-backend', '.venv', 'Scripts', 'python.exe')
 			]
 			: [
+				join(appRoot, 'nexus-backend-dist', 'bin', 'nexus-backend-engine'),
+				join(appRoot, '.build', 'nexus-backend-dist', 'bin', 'nexus-backend-engine'),
 				join(appRoot, '.build', 'nexus-venv', 'bin', 'python'),
 				join(appRoot, 'nexus-backend', '.venv', 'bin', 'python')
 			];
@@ -667,24 +671,41 @@ export class NexusBackendSupervisor extends Disposable {
 
 	private async spawnBackend(): Promise<void> {
 		const pythonExe = await this.resolvePythonExecutable();
-		const backendSrc = join(this.environmentMainService.appRoot, 'nexus-backend', 'src');
+		const appRoot = this.environmentMainService.appRoot;
+		const backendDir = join(appRoot, 'nexus-backend');
+		const backendSrc = join(backendDir, 'src');
 		const nexusDataDir = join(this.environmentMainService.userDataPath, 'nexus');
 		await fs.promises.mkdir(nexusDataDir, { recursive: true });
 		const dbPath = join(nexusDataDir, 'nexus.sqlite3');
 
+		const isStandaloneBundle = pythonExe.includes('nexus-backend-dist');
+		let hasDevBackendDir = false;
+		try {
+			await fs.promises.access(backendDir);
+			hasDevBackendDir = true;
+		} catch {
+			hasDevBackendDir = false;
+		}
+
 		const authToken = crypto.randomBytes(32).toString('hex');
 		const childEnv: NodeJS.ProcessEnv = {
 			...process.env,
-			PYTHONPATH: backendSrc,
 			PYTHONUNBUFFERED: '1',
 			PYTHONUTF8: '1'
 		};
+		if (!isStandaloneBundle && hasDevBackendDir) {
+			childEnv.PYTHONPATH = backendSrc;
+		} else {
+			delete childEnv.PYTHONPATH;
+			delete childEnv.PYTHONHOME;
+		}
 		delete childEnv.ELECTRON_RUN_AS_NODE;
 
-		this.logService.info(`[nexus] Spawning supervised FastAPI backend using ${pythonExe}`);
+		const spawnCwd = hasDevBackendDir ? backendDir : nexusDataDir;
+		this.logService.info(`[nexus] Spawning supervised FastAPI backend using ${pythonExe} (standalone=${isStandaloneBundle})`);
 
 		const child = spawn(pythonExe, ['-m', 'nexus_backend.main', '--port', '0', '--db-path', dbPath], {
-			cwd: join(this.environmentMainService.appRoot, 'nexus-backend'),
+			cwd: spawnCwd,
 			env: childEnv,
 			stdio: ['pipe', 'pipe', 'pipe'],
 			windowsHide: true

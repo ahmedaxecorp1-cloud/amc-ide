@@ -132,6 +132,12 @@ function buildWin32Setup(arch: string, target: string): task.CallbackTask {
 
 		fs.writeFileSync(productJsonPath, JSON.stringify(productJson, undefined, '\t'));
 
+		const standaloneBackendSrc = path.join(repoPath, '.build', 'nexus-backend-dist');
+		const standaloneBackendDest = path.join(sourcePath, versionedResourcesFolder, 'resources', 'app', 'nexus-backend-dist');
+		if (fs.existsSync(standaloneBackendSrc) && !fs.existsSync(path.join(standaloneBackendDest, 'nexus-backend-engine.exe'))) {
+			fs.cpSync(standaloneBackendSrc, standaloneBackendDest, { recursive: true, force: true });
+		}
+
 		packageInnoSetup(issPath, { definitions }, cb as (err?: Error | null) => void);
 	};
 }

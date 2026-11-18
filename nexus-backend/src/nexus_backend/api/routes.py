@@ -175,7 +175,7 @@ def create_app(gateway: ModelGateway, auth_verifier: SessionAuthVerifier) -> Fas
 		statuses = await gateway.get_all_statuses()
 		usage = await gateway.get_usage_summary()
 		return {
-			"phase": 7,
+			"phase": 8,
 			"status": "connected",
 			"version": __version__,
 			"providers": [s.model_dump() for s in statuses],

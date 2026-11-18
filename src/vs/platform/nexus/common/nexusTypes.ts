@@ -286,7 +286,7 @@ export interface INexusTurn {
 }
 
 export interface INexusBackendHealth {
-	readonly phase: 2 | 3 | 4 | 5 | 6 | 7;
+	readonly phase: 2 | 3 | 4 | 5 | 6 | 7 | 8;
 	readonly state: NexusBackendConnectionState;
 	readonly backendSupervisorConfigured: boolean;
 	readonly configuredProviders: readonly NexusProviderId[];
