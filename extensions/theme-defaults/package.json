@@ -20,6 +20,12 @@
         "path": "./themes/nexus-dark.json"
       },
       {
+        "id": "NEXUS Light",
+        "label": "%nexusLightThemeLabel%",
+        "uiTheme": "vs",
+        "path": "./themes/nexus-light.json"
+      },
+      {
         "id": "Light 2026",
         "label": "%light2026ThemeLabel%",
         "uiTheme": "vs",

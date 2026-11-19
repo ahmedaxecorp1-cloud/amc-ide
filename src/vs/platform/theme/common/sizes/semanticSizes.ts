@@ -7,7 +7,7 @@ import { localize } from '../../../../nls.js';
 import { registerSize } from '../sizeUtils.js';
 import { cornerRadiusLarge, spacingSize40 } from './baseSizes.js';
 
-const cornerRadiusCustomization = { minimum: 0, maximum: 8 };
+const cornerRadiusCustomization = { minimum: 0, maximum: 18 };
 
 export const panelsCornerRadius = registerSize('panels.cornerRadius', cornerRadiusLarge,
 	localize('panels.cornerRadius', "Shared corner radius for side bars, the editor area, the tools panel, and Agents chat areas and pages. Individual areas can override this value. Controls, pop-ups, and the app window corners are unchanged."), undefined, cornerRadiusCustomization);

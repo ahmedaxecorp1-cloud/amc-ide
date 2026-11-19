@@ -273,6 +273,53 @@
 	border-radius: var(--vscode-cornerRadius-small);
 }
 
-.modern-ui.monaco-workbench .part.panel .scm-view .scm-editor-container {
+.modern-ui.monaco-workbench .part.panel .scm-view .scm-editor-container,
+.modern-ui.monaco-workbench .scm-view .scm-editor-container {
+	border-radius: var(--vscode-cornerRadius-medium);
+}
+
+/* =============================================================================
+ * NEXUS Enterprise Workbench Refinements & Subtle Motion (6px / 10px / 14px)
+ * ========================================================================== */
+
+.modern-ui .monaco-button {
 	border-radius: var(--vscode-cornerRadius-small);
+}
+
+.modern-ui .part.titlebar .command-center-center {
+	border-radius: var(--vscode-cornerRadius-medium);
+}
+
+.modern-ui .monaco-breadcrumbs .monaco-breadcrumb-item {
+	border-radius: var(--vscode-cornerRadius-small);
+}
+
+.modern-ui .search-view .search-widgets-container .monaco-inputbox,
+.modern-ui .extensions-viewlet > .header .monaco-inputbox,
+.modern-ui .quick-input-widget .quick-input-box .monaco-inputbox {
+	border-radius: var(--vscode-cornerRadius-medium);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	.modern-ui.monaco-enable-motion .monaco-button,
+	.modern-ui.monaco-enable-motion .monaco-inputbox,
+	.modern-ui.monaco-enable-motion .monaco-select-box,
+	.modern-ui.monaco-enable-motion .monaco-action-bar .action-label,
+	.modern-ui.monaco-enable-motion .part.titlebar .command-center-center,
+	.modern-ui.monaco-enable-motion .monaco-breadcrumbs .monaco-breadcrumb-item,
+	.modern-ui.monaco-enable-motion .activitybar > .content :not(.monaco-menu) > .monaco-action-bar .action-item .active-item-indicator,
+	.modern-ui.monaco-enable-motion .part.editor .tabs-container > .tab > .tab-fill {
+		transition:
+			background-color 150ms cubic-bezier(0.2, 0, 0, 1),
+			border-color 150ms cubic-bezier(0.2, 0, 0, 1),
+			color 150ms cubic-bezier(0.2, 0, 0, 1);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.modern-ui *,
+	.modern-ui *::before,
+	.modern-ui *::after {
+		transition-duration: 0ms !important;
+	}
 }

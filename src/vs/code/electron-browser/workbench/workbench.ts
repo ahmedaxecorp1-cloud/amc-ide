@@ -72,12 +72,12 @@ import { getPartsSplashColors, getPartsSplashLayoutMetrics, getPartsSplashPartRa
 		} else if (configuration.autoDetectColorScheme) {
 			if (configuration.colorScheme.dark) {
 				baseTheme = 'vs-dark';
-				shellBackground = '#1E1E1E';
-				shellForeground = '#CCCCCC';
+				shellBackground = '#0B0D12';
+				shellForeground = '#E6E8EE';
 			} else {
 				baseTheme = 'vs';
-				shellBackground = '#FFFFFF';
-				shellForeground = '#000000';
+				shellBackground = '#F8FAFC';
+				shellForeground = '#0F172A';
 			}
 		}
 

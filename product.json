@@ -196,6 +196,12 @@
 			"type": "dark"
 		},
 		{
+			"id": "nexus-light",
+			"label": "NEXUS Light",
+			"themeId": "NEXUS Light",
+			"type": "light"
+		},
+		{
 			"id": "dark-2026",
 			"label": "Dark 2026",
 			"themeId": "Dark 2026",

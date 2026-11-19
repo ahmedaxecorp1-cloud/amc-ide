@@ -29,12 +29,12 @@ suite('Size Registry', () => {
 			primitiveOverrideIgnored: resolve({ 'cornerRadius.large': 0 }),
 			removedDefaultIgnored: resolve({ 'default.cornerRadius': 0 }),
 		}, {
-			defaults: [8, 8, 8, 8, 8],
-			panels: [8, 6, 6, 6, 6],
-			component: [8, 4, 4, 2, 2],
-			rail: [8, 8, 8, 2, 0],
-			primitiveOverrideIgnored: [8, 8, 8, 8, 8],
-			removedDefaultIgnored: [8, 8, 8, 8, 8],
+			defaults: [14, 14, 14, 14, 14],
+			panels: [14, 6, 6, 6, 6],
+			component: [14, 4, 4, 2, 2],
+			rail: [14, 14, 14, 2, 0],
+			primitiveOverrideIgnored: [14, 14, 14, 14, 14],
+			removedDefaultIgnored: [14, 14, 14, 14, 14],
 		});
 	});
 
@@ -82,7 +82,7 @@ suite('Size Registry', () => {
 				'secondarySideBar.cornerRadius',
 				'toolsPanel.cornerRadius',
 			],
-			panel: { type: 'integer', minimum: 0, maximum: 8 },
+			panel: { type: 'integer', minimum: 0, maximum: 18 },
 			primitive: undefined,
 		});
 	});

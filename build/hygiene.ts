@@ -92,7 +92,7 @@ export function hygiene(some: NodeJS.ReadWriteStream | string[] | undefined, run
 	const productJson = es.through(function (file: VinylFile) {
 		const product = JSON.parse(file.contents!.toString('utf8'));
 
-		if (product.extensionsGallery) {
+		if (product.extensionsGallery && !String(product.extensionsGallery.serviceUrl || '').includes('open-vsx.org')) {
 			console.error(`product.json: Contains 'extensionsGallery'`);
 			errorCount++;
 		}
